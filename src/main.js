@@ -1,11 +1,11 @@
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
-import { listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, getCaseRecoveryAmt, getCaseFees, diffDaysFromToday } from "./data/cases-repo.js";
+import { listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday } from "./data/cases-repo.js";
 import { initSecurityWatcher, isPinEnabled, isUnlockedInSession, showPinOverlay, lockSessionNow, syncProfileFromCloud, secureSignOut } from "./features/cases-security.js";
 import { isWeeklyBackupDue } from "./features/cases-vault.js";
 import { computeCaseAlerts } from "./features/cases-suite.js";
-import { esc, showToast } from "./ui/dom-utils.js";
+import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 const $ = (id) => document.getElementById(id);
 let cachedCases = [];
 function setAuthMsg(msg) {
@@ -44,6 +44,7 @@ function getDrawerItems() {
     ];
 }
 function closeSideDrawer() {
+    $("sideDrawer")?.classList.remove("open");
     $("drawerBackdrop")?.classList.add("hidden");
     $("sideDrawer")?.classList.add("hidden");
 }
@@ -114,22 +115,25 @@ function openSideDrawer() {
     });
     backdrop.classList.remove("hidden");
     drawer.classList.remove("hidden");
+    drawer.classList.add("open");
 }
 async function openCasesWorkspace() {
     const mod = await import("./features/cases.js");
     await mod.openCourtCasesModal();
 }
+function moneyPaise(p) {
+    if (getState().ui.hideAmounts)
+        return "₹••••";
+    return formatPaiseInr(p);
+}
 function renderHomeDashboard() {
     const root = $("homeDashboardRoot");
     if (!root)
         return;
+    const totals = computeCasesPortfolioTotals(cachedCases);
     const active = cachedCases.filter((c) => !isCaseClosedOrWithdrawn(c));
     const closed = cachedCases.length - active.length;
-    const upcoming7 = active.filter((c) => { const d = diffDaysFromToday(c.nextHearingDate || ""); return d !== null && d >= 0 && d <= 7; }).length;
     const pendingDate = active.filter((c) => { const d = diffDaysFromToday(c.nextHearingDate || ""); return d === null || d < 0; }).length;
-    const totalClaim = cachedCases.reduce((s, c) => s + getEffectivePrincipal(c), 0);
-    const totalRec = cachedCases.reduce((s, c) => s + getCaseRecoveryAmt(c), 0);
-    const totalExp = cachedCases.reduce((s, c) => s + getCaseFees(c).totalExp, 0);
     const alerts = computeCaseAlerts(cachedCases);
     const bellPill = $("bellCountPill");
     if (bellPill)
@@ -141,67 +145,63 @@ function renderHomeDashboard() {
         else
             bnr.classList.add("hidden");
     }
+    const sortedActive = [...active].sort((a, b) => (a.nextHearingDate || "9999-99-99").localeCompare(b.nextHearingDate || "9999-99-99"));
+    const previewCards = sortedActive.slice(0, 6).map((c) => {
+        const d = c.nextHearingDate ? diffDaysFromToday(c.nextHearingDate) : null;
+        const dateBadge = d === 0 ? `<span class="badge pending">🔴 आज</span>`
+            : d !== null && d > 0 && d <= 7 ? `<span class="badge paid">📅 ${d} दि.</span>`
+                : c.nextHearingDate ? `<span class="badge">${esc(fmtDateShort(c.nextHearingDate))}</span>`
+                    : `<span class="badge">तारीख प्रलंबित</span>`;
+        return `<button type="button" data-open-cases-card="1" class="card-box" style="width:100%;text-align:left;padding:10px 12px;margin-bottom:8px;cursor:pointer;display:block;color:inherit;">
+      <div class="row-between" style="gap:8px;"><strong style="font-size:0.9rem;">${esc(c.borrowerName)}</strong>${dateBadge}</div>
+      <div class="row-between muted" style="font-size:0.76rem;margin-top:4px;"><span>${esc(c.caseNo || c.cnr || "-")} • ${esc(c.stage || "-")}</span><strong style="color:#60a5fa;">${esc(money(getEffectivePrincipal(c)))}</strong></div>
+    </button>`;
+    }).join("");
     root.innerHTML = `
     <section class="card-box" style="padding:14px;margin-bottom:12px;">
-      <div class="row-between" style="margin-bottom:10px;">
+      <div class="row-between" style="margin-bottom:10px;gap:8px;">
         <div>
-          <div style="font-size:0.78rem;" class="muted">एकूण दावा पोर्टफोलिओ (${cachedCases.length} केसेस)</div>
-          <div style="font-size:1.35rem;font-weight:800;color:#60a5fa;">${esc(money(totalClaim))}</div>
+          <div style="font-size:0.76rem;" class="muted">चालू केसेस एकूण दावा (${totals.activeCount} चालू / ${cachedCases.length} एकूण)</div>
+          <div style="font-size:1.38rem;font-weight:800;color:#60a5fa;">${esc(moneyPaise(totals.claimPaise))}</div>
         </div>
-        <button type="button" id="homeOpenCasesBtn" class="primary" style="padding:10px 16px;font-weight:700;">⚖️ केसेस उघडा</button>
+        <button type="button" id="homeOpenCasesBtn" class="primary" style="padding:10px 14px;font-weight:700;white-space:nowrap;">⚖️ सर्व केसेस (${cachedCases.length})</button>
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px;text-align:center;">
-        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">सुरू</div><div style="font-weight:700;color:#34d399;">${active.length}</div></div>
-        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">निकाली</div><div style="font-weight:700;">${closed}</div></div>
-        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">७ दिवसांत</div><div style="font-weight:700;color:#38bdf8;">${upcoming7}</div></div>
-        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">तारीख बाकी</div><div style="font-weight:700;color:#f59e0b;">${pendingDate}</div></div>
+        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">चालू</div><div style="font-weight:700;color:#34d399;font-size:1rem;">${totals.activeCount}</div></div>
+        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">बंद/मागे</div><div style="font-weight:700;font-size:1rem;">${closed}</div></div>
+        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">७ दिवसांत</div><div style="font-weight:700;color:#60a5fa;font-size:1rem;">${totals.upcoming7Count}</div></div>
+        <div class="card-box" style="padding:8px 4px;"><div class="muted" style="font-size:0.7rem;">तारीख बाकी</div><div style="font-weight:700;color:#f59e0b;font-size:1rem;">${pendingDate}</div></div>
       </div>
-      <div class="muted" style="font-size:0.78rem;display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;">
-        <span>वसुली: <strong style="color:#34d399;">${esc(money(totalRec))}</strong></span>
-        <span>कायदेशीर खर्च: <strong style="color:#fbbf24;">${esc(money(totalExp))}</strong></span>
+      <div class="row-between" style="font-size:0.8rem;padding-top:8px;border-top:1px solid var(--border);">
+        <span class="muted">वसुली: <strong style="color:#34d399;">${esc(moneyPaise(totals.recoveredPaise))}</strong></span>
+        <span class="muted">कायदेशीर खर्च: <strong style="color:#fbbf24;">${esc(moneyPaise(totals.expensesPaise))}</strong></span>
       </div>
     </section>
-
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-      <button type="button" id="qCauseBtn" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;">
-        <div style="font-size:1.2rem;">📋</div>
-        <div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Daily Cause List</div>
-        <div class="muted" style="font-size:0.72rem;">आज/उद्या सुनावणी यादी</div>
-      </button>
-      <button type="button" id="qDirBtn" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;">
-        <div style="font-size:1.2rem;">👨‍⚖️</div>
-        <div style="font-weight:700;font-size:0.86rem;margin-top:4px;">वकील व न्यायाधीश</div>
-        <div class="muted" style="font-size:0.72rem;">फी, केसेस व Call/WA</div>
-      </button>
-      <button type="button" id="qTimelineBtn" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;">
-        <div style="font-size:1.2rem;">🕒</div>
-        <div style="font-weight:700;font-size:0.86rem;margin-top:4px;">केस टाईमलाईन</div>
-        <div class="muted" style="font-size:0.72rem;">तारीखवार संपूर्ण इतिहास</div>
-      </button>
-      <button type="button" id="qBooksBtn" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;">
-        <div style="font-size:1.2rem;">📚</div>
-        <div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Statutory Books</div>
-        <div class="muted" style="font-size:0.72rem;">Form 8, 9, 10, 13</div>
-      </button>
-      <button type="button" id="qVaultBtn" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;">
-        <div style="font-size:1.2rem;">🗄️</div>
-        <div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Backup Vault</div>
-        <div class="muted" style="font-size:0.72rem;">AES-256 Backup/Restore</div>
-      </button>
-      <button type="button" id="qBareActsBtn" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;">
-        <div style="font-size:1.2rem;">📖</div>
-        <div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Bare Acts संदर्भ</div>
-        <div class="muted" style="font-size:0.72rem;">NI 138, Order 37, Sec 60</div>
-      </button>
-    </div>
+    <section style="margin-bottom:12px;">
+      <div class="row-between" style="margin-bottom:8px;">
+        <strong style="font-size:0.9rem;">⚖️ चालू केसेस (${totals.activeCount})</strong>
+        <button type="button" id="homeAllCasesLink" class="sm primary">सर्व ${cachedCases.length} केसेस पहा →</button>
+      </div>
+      ${previewCards || `<div class="card-box muted" style="padding:14px;text-align:center;">कोणतीही चालू केस नाही.</div>`}
+    </section>
+    <section style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+      <button type="button" id="qaCauseList" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;"><div style="font-size:1.2rem;">📋</div><div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Daily Cause List</div><div class="muted" style="font-size:0.72rem;">आज / उद्या सुनावणी यादी</div></button>
+      <button type="button" id="qaDirectory" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;"><div style="font-size:1.2rem;">👨‍⚖️</div><div style="font-weight:700;font-size:0.86rem;margin-top:4px;">वकील व न्यायाधीश</div><div class="muted" style="font-size:0.72rem;">फी, केसेस व Call/WA</div></button>
+      <button type="button" id="qaTimeline" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;"><div style="font-size:1.2rem;">🕒</div><div style="font-weight:700;font-size:0.86rem;margin-top:4px;">केस टाईमलाईन</div><div class="muted" style="font-size:0.72rem;">तारीखनिहाय संपूर्ण इतिहास</div></button>
+      <button type="button" id="qaBooks" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;"><div style="font-size:1.2rem;">📚</div><div style="font-weight:700;font-size:0.86rem;margin-top:4px;">वैधानिक पुस्तके</div><div class="muted" style="font-size:0.72rem;">Form 8, 9, 10, 13</div></button>
+      <button type="button" id="qaVault" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;"><div style="font-size:1.2rem;">🗄️</div><div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Backup Vault</div><div class="muted" style="font-size:0.72rem;">AES-256 बॅकअप / रिस्टोअर</div></button>
+      <button type="button" id="qaLegalRef" class="card-box" style="padding:12px;text-align:left;cursor:pointer;color:inherit;"><div style="font-size:1.2rem;">📖</div><div style="font-weight:700;font-size:0.86rem;margin-top:4px;">Bare Acts संदर्भ</div><div class="muted" style="font-size:0.72rem;">NI 138, Order 37, Sec 60</div></button>
+    </section>
   `;
-    root.querySelector("#homeOpenCasesBtn")?.addEventListener("click", () => void openCasesWorkspace());
-    root.querySelector("#qCauseBtn")?.addEventListener("click", async () => (await import("./features/cases-suite.js")).openCauseListProModal(cachedCases));
-    root.querySelector("#qDirBtn")?.addEventListener("click", async () => (await import("./features/cases-suite.js")).openAdvocateDirectoryModal(cachedCases));
-    root.querySelector("#qTimelineBtn")?.addEventListener("click", async () => (await import("./features/cases-suite.js")).openCaseTimelineModal(cachedCases));
-    root.querySelector("#qBooksBtn")?.addEventListener("click", async () => (await import("./features/books.js")).openStatutoryBooksWorkspace(cachedCases, "balance"));
-    root.querySelector("#qVaultBtn")?.addEventListener("click", async () => (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData()));
-    root.querySelector("#qBareActsBtn")?.addEventListener("click", async () => (await import("./features/cases-suite.js")).openLegalReadyReckonerModal());
+    $("homeOpenCasesBtn")?.addEventListener("click", () => { void openCasesWorkspace(); });
+    $("homeAllCasesLink")?.addEventListener("click", () => { void openCasesWorkspace(); });
+    root.querySelectorAll("[data-open-cases-card]").forEach((el) => el.addEventListener("click", () => { void openCasesWorkspace(); }));
+    $("qaCauseList")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCauseListProModal(cachedCases); });
+    $("qaDirectory")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openAdvocateDirectoryModal(cachedCases); });
+    $("qaTimeline")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCaseTimelineModal(cachedCases); });
+    $("qaBooks")?.addEventListener("click", async () => { const mod = await import("./features/books.js"); mod.openStatutoryBooksWorkspace(cachedCases, "balance"); });
+    $("qaVault")?.addEventListener("click", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); });
+    $("qaLegalRef")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); mod.openLegalReadyReckonerModal(); });
 }
 async function refreshHomeData() {
     const uid = getState().user?.uid;
@@ -221,6 +221,11 @@ function wireEvents() {
     updateNetBadge();
     $("menuOpenBtn")?.addEventListener("click", openSideDrawer);
     $("drawerBackdrop")?.addEventListener("click", closeSideDrawer);
+    $("navHomeBtn")?.addEventListener("click", () => { closeSideDrawer(); window.scrollTo({ top: 0, behavior: "smooth" }); });
+    $("navCasesBtn")?.addEventListener("click", () => { closeSideDrawer(); void openCasesWorkspace(); });
+    $("navCauseBtn")?.addEventListener("click", async () => { closeSideDrawer(); const mod = await import("./features/cases-suite.js"); void mod.openCauseListProModal(cachedCases); });
+    $("navAlertsBtn")?.addEventListener("click", async () => { closeSideDrawer(); const mod = await import("./features/cases-suite.js"); void mod.openSmartAlertsModal(cachedCases); });
+    $("navMenuBtn")?.addEventListener("click", openSideDrawer);
     $("headerPrivacyBtn")?.addEventListener("click", () => {
         const next = !getState().ui.hideAmounts;
         setState({ ui: { hideAmounts: next } });

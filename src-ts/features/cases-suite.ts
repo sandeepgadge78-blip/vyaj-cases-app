@@ -433,7 +433,7 @@ export async function openPortfolioAnalyticsModal(preloaded?: CourtCase[]): Prom
     const claim = getEffectivePrincipal(c);
     const rec = getCaseRecoveryAmt(c);
     const fees = getCaseFees(c);
-    totalClaim += claim;
+    if (!isCaseClosedOrWithdrawn(c)) totalClaim += claim;
     totalRec += rec;
     totalAdv += fees.adv;
     totalBailiff += fees.bSum + fees.bDec;

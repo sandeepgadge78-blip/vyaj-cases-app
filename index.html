@@ -65,15 +65,22 @@
     <aside id="sideDrawer" class="side-drawer hidden"></aside>
 
     <!-- मुख्य होम डॅशबोर्ड -->
-    <main class="container" style="padding-top:12px; padding-bottom:28px;">
+    <main class="container" style="padding-top:12px; padding-bottom:84px;">
       <div id="weeklyBackupBanner" class="card-box hidden" style="padding:10px 12px; margin-bottom:10px; border-left:3px solid #f59e0b; display:flex; align-items:center; justify-content:space-between; gap:8px;">
         <span style="font-size:0.82rem;">⚠️ ७ दिवसांत Encrypted Backup घेतलेला नाही.</span>
         <button type="button" id="bannerBackupBtn" class="sm primary">आता घ्या</button>
       </div>
       <div id="homeDashboardRoot"></div>
     </main>
+    <nav class="bottom-nav" aria-label="मुख्य नेव्हिगेशन">
+      <button type="button" id="navHomeBtn" class="active"><span>🏠</span><span>Home</span></button>
+      <button type="button" id="navCasesBtn"><span>⚖️</span><span>केसेस</span></button>
+      <button type="button" id="navCauseBtn"><span>📋</span><span>Cause List</span></button>
+      <button type="button" id="navAlertsBtn"><span>🔔</span><span>अलर्ट</span></button>
+      <button type="button" id="navMenuBtn"><span>☰</span><span>मेन्यू</span></button>
+    </nav>
   </div>
 
-  <script type="module" src="./src/main.js?v=2.0"></script>
+  <script type="module" src="./src/main.js?v=2.0.1"></script>
 </body>
 </html>
