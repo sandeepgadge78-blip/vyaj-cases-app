@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "WebWorker"],
+    "types": ["node"],
+    "rootDir": "src-ts",
+    "outDir": "src",
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "noUncheckedIndexedAccess": false,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "noEmitOnError": true,
+    "removeComments": true,
+    "sourceMap": false,
+    "newLine": "lf"
+  },
+  "include": ["src-ts/**/*.ts"],
+  "exclude": ["node_modules", "dist", "crates", "functions"]
+}

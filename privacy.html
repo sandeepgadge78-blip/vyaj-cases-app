@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>गोपनीयता धोरण व अटी — व्याज हिशोब वही (Vyaj Hishob Vahi)</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #090a0d; color: #eceff4; line-height: 1.65; padding: 20px 14px; }
+    main { max-width: 760px; margin: 0 auto; background: #161922; border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 20px; }
+    h1, h2 { color: #7dd3fc; margin-top: 18px; }
+    h1 { margin-top: 0; font-size: 1.35rem; }
+    h2 { font-size: 1.05rem; }
+    p, li { color: #d8dee9; font-size: 0.92rem; }
+    .box { background: #0f1117; border: 1px solid rgba(255,255,255,0.1); border-left: 3px solid #eab676; border-radius: 10px; padding: 12px; margin: 14px 0; }
+    a { color: #7dd3fc; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>व्याज हिशोब वही (Enterprise 360) — गोपनीयता धोरण, सेवा अटी व वैधानिक सूचना</h1>
+    <p><strong>अंतिम अद्यतन (Last Updated):</strong> December 2026 • <strong>Digital Personal Data Protection (DPDP) Act, 2023</strong> सुसंगत</p>
+
+    <div class="box">
+      <strong>⚠️ वैधानिक व नियामक सूचना (Regulatory Disclaimer):</strong><br />
+      हे अ‍ॅप केवळ डिजिटल हिशोब ठेवण्याचे व रेकॉर्ड व्यवस्थापनाचे (Digital Ledger & Accounting Software) साधन आहे. हे अ‍ॅप स्वतः कोणतेही कर्ज देत नाही, व्याजदर ठरवत नाही किंवा NBFC/बँक म्हणून काम करत नाही. महाराष्ट्र किंवा इतर राज्यांत सावकारी व्यवसाय करण्यासाठी <em>महाराष्ट्र सावकारी (नियमन) अधिनियम, २०१४</em> अंतर्गत अधिकृत परवाना असणे आणि लागू कायदेशीर मर्यादा पाळणे ही पूर्णतः वापरकर्त्याची जबाबदारी आहे.
+    </div>
+
+    <h2>१. गोळा केला जाणारा डेटा (Data Collected)</h2>
+    <ul>
+      <li><strong>खाते व प्रमाणीकरण (Authentication):</strong> लॉगिनसाठी ईमेल/UID (Firebase Authentication).</li>
+      <li><strong>हिशोब नोंदी (Ledger Data):</strong> तुम्ही स्वतः नोंदवलेले ग्राहक, मुद्दल, व्याज, उधारी, कॅशबुक व पावती नोंदी (तुमच्या Firebase Firestore खात्यात <code>users/{uid}</code> अंतर्गत जतन).</li>
+      <li><strong>गोपनीयता-प्रथम KYC (Privacy-First KYC):</strong> पूर्ण १२-अंकी आधार/सरकारी ओळखपत्र क्रमांक सेव्ह करण्यास अ‍ॅपमध्ये तांत्रिक बंदी आहे — केवळ शेवटचे ४ Masked अंक व ६००px कॉम्प्रेस्ड फोटो जतन केले जातात.</li>
+      <li><strong>डिव्हाइसवरील सुरक्षा (Local Security):</strong> ४-अंकी PIN PBKDF2-SHA256 ने हॅश होतो; ऑफलाइन रांग डिव्हाइस-विशिष्ट AES-GCM किल्लीने एन्क्रिप्ट केली जाते.</li>
+    </ul>
+
+    <h2>२. डेटा वापर व तृतीय-पक्ष सेवा (Data Usage & Third Parties)</h2>
+    <p>तुमचा आर्थिक डेटा विकला जात नाही किंवा जाहिरातींसाठी वापरला जात नाही. क्लाउड सिंकसाठी Google Firebase व तुम्ही स्वतः निवडल्यास तुमच्या वैयक्तिक Google Drive (<code>Vyaj-Hishob-Encrypted-Backups</code>) मध्ये AES-256-GCM एन्क्रिप्टेड प्रत ठेवली जाते.</p>
+
+    <h2>३. डेटा हटविण्याचा अधिकार (Right to Erasure — DPDP Act 2023)</h2>
+    <p>तुम्ही अ‍ॅपमधील <strong>Settings → Delete Account &amp; All Data</strong> वापरून तुमचा सर्व क्लाउड डेटा, उप-संग्रह व स्थानिक कॅश कधीही कायमस्वरूपी डिलीट करू शकता. बॅकअप घ्यायचा असल्यास डिलीटपूर्वी Encrypted Backup डाउनलोड करा.</p>
+
+    <h2>४. सेवा अटी (Terms of Service)</h2>
+    <p>अ‍ॅपमधील हिशोब BigInt पैशांमध्ये काटेकोरपणे मोजले जातात; तरीही कर (ITR/GST) व कायदेशीर दाव्यांपूर्वी तुमच्या चार्टर्ड अकाउंटंटची पडताळणी घ्यावी. अनधिकृत प्रवेश किंवा ऑटोमेटेड स्क्रॅपिंग सक्त मनाई आहे.</p>
+
+    <p style="margin-top:20px;"><a href="./index.html">← व्याज हिशोब वही अ‍ॅपवर परत जा</a></p>
+  </main>
+</body>
+</html>

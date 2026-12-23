@@ -1,0 +1,77 @@
+/* Vyaj Hishob Vahi - 4 Enterprise Themes + 13.5px Compact Native Mobile Scaling (css/themes-enterprise.css) */
+
+/* Compact Mobile Scaling for Android PWA / TWA */
+@media (max-width: 480px) {
+  html {
+    font-size: 13.5px;
+  }
+  .header-brand {
+    font-size: 0.92rem;
+  }
+  .modal-card {
+    padding: 12px;
+    border-radius: 15px;
+  }
+}
+
+/* Theme 1: Midnight Enterprise (default dark in design-system.css) */
+body.theme-midnight {
+  --bg: #090a0d;
+  --surface: #13151b;
+  --card: #161922;
+  --card-2: #1f2330;
+  --meta-bg: #0f1117;
+  --accent: #7dd3fc;
+  --accent-2: #4ade80;
+  --gold: #eab676;
+}
+
+/* Theme 2: Royal Black & Gold (Luxury Dark) */
+body.theme-royal-gold {
+  --bg: #080706;
+  --surface: #12100c;
+  --card: #18140f;
+  --card-2: #241e16;
+  --meta-bg: #100d09;
+  --text: #faf6ee;
+  --muted: #b5a790;
+  --accent: #f5c451;
+  --accent-2: #52d17c;
+  --gold: #f5c451;
+  --border: rgba(245, 196, 81, 0.22);
+}
+
+/* Theme 3: Professional Light (High-Clarity Daylight Mode) */
+body.theme-pro-light {
+  --bg: #f3f1ec;
+  --surface: #fbfaf7;
+  --card: #ffffff;
+  --card-2: #ece8df;
+  --meta-bg: #f5f2eb;
+  --text: #1c222b;
+  --muted: #5a6370;
+  --accent: #0f766e;
+  --accent-2: #15803d;
+  --gold: #a16207;
+  --border: #dad4c8;
+  --shadow: 0 4px 14px rgba(28, 34, 43, 0.08);
+}
+body.theme-pro-light .app-header,
+body.theme-pro-light .bottom-nav {
+  background: #fbfaf7;
+}
+
+/* Theme 4: Emerald Business (Banking Green Dark) */
+body.theme-emerald {
+  --bg: #06110e;
+  --surface: #0b1c17;
+  --card: #102620;
+  --card-2: #16332b;
+  --meta-bg: #091713;
+  --text: #ecfdf5;
+  --muted: #93b8ab;
+  --accent: #34d399;
+  --accent-2: #6ee7b7;
+  --gold: #fbbf24;
+  --border: rgba(52, 211, 153, 0.2);
+}

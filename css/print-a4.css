@@ -1,0 +1,181 @@
+/* व्याज Infinity X - Pure White Professional A4 Portrait Print Engine (० काळे पट्टे • ० कोरी पेजेस) (css/print-a4.css) */
+
+#printArea {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 9mm 7mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    color-scheme: light !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: economy !important;
+    print-color-adjust: economy !important;
+  }
+
+  /* प्रिंटच्या वेळी फक्त #printArea दिसेल — त्यामुळे एकही रिकामे पान तयार होणार नाही */
+  body > *:not(#printArea) {
+    display: none !important;
+  }
+
+  #printArea {
+    display: block !important;
+    visibility: visible !important;
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  }
+
+  #printArea * {
+    visibility: visible !important;
+    color: #000000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  #printArea .pw-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 8px;
+    border-bottom: 2px solid #000000;
+    padding-bottom: 5px;
+    margin-bottom: 7px;
+  }
+
+  #printArea .pw-title { font-size: 14px; font-weight: 900; margin: 0; }
+  #printArea .pw-sub { font-size: 9.5px; margin-top: 2px; }
+
+  #printArea .pw-kpi {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 5px 7px;
+    margin-bottom: 8px;
+    border: 1.4px solid #000000;
+  }
+
+  #printArea table.pw-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 8.5px;
+    margin-bottom: 10px;
+  }
+
+  #printArea table.pw-tbl thead { display: table-header-group; }
+  #printArea table.pw-tbl tr { page-break-inside: avoid; break-inside: avoid; }
+
+  #printArea table.pw-tbl th,
+  #printArea table.pw-tbl td {
+    border: 1px solid #222222;
+    padding: 3px 3.5px;
+    vertical-align: top;
+    line-height: 1.28;
+  }
+
+  #printArea table.pw-tbl th {
+    border-bottom: 2px solid #000000;
+    font-weight: 900;
+    text-align: left;
+  }
+
+  #printArea table.pw-tbl tfoot td {
+    border-top: 2px solid #000000;
+    font-weight: 900;
+  }
+
+  #printArea .pw-num { text-align: right; white-space: nowrap; }
+
+  #printArea .pw-tag {
+    display: inline-block;
+    padding: 0 3px;
+    margin-left: 3px;
+    border: 1px solid #000000;
+    border-radius: 2px;
+    font-size: 7.2px;
+    font-weight: 900;
+  }
+
+  #printArea .pw-mob { font-size: 7.6px; display: block; margin-top: 1px; }
+
+  #printArea .pw-sec-title {
+    font-size: 11.5px;
+    font-weight: 900;
+    margin: 10px 0 5px;
+    padding-top: 7px;
+    border-top: 2px dashed #000000;
+  }
+}
+
+/* Vachan: readable legal-style A4, no decorative photocopy frame */
+.vc-editor { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); margin-top:12px }
+.vc-editor input[type=checkbox] { width:auto; vertical-align:middle; accent-color:var(--accent) }
+.vc-toggles { display:grid; gap:8px }
+.vc-more { border:1px solid var(--border,#ccc); border-radius:8px; padding:10px }
+.vc-more summary { cursor:pointer; font-weight:700; margin-bottom:8px }
+.vc-fields, .vc-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.vc-fields label, .vc-editor input { min-width:0; max-width:100% }
+.vc-fields label { display:grid; align-content:start; gap:4px }
+.vc-row { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) 40px; margin-bottom:6px }
+.vc-editor [data-summary] { font-weight:700; color:var(--accent); overflow-wrap:anywhere }
+.vc-editor [data-review] { color:var(--text,inherit); font-size:.9em; overflow-wrap:anywhere }
+.vc-editor [data-preview] { padding:12px; background:#e5e7eb; color:#111; border-radius:6px; overflow:auto; max-height:68vh }
+.vc-editor .row-between { flex-wrap:wrap; gap:8px }
+.vc-editor .vc-paper { min-width:650px; display:grid; gap:16px }
+.vc-sheet { background:#fff; padding:26px 30px }
+.vc-paper { font:10.5pt/1.5 "Noto Serif Devanagari","Noto Sans Devanagari",serif; overflow-wrap:anywhere; color:#111; text-align:left }
+.vc-paper p { margin:0.55em 0; text-align:left; font:inherit; color:inherit }
+.vc-paper .vc-title { text-align:center; font-size:14pt; font-weight:700; line-height:1.36; margin:0 0 .4em }
+.vc-title span { display:inline-block; font-size:10.5pt; letter-spacing:.035em }
+.vc-paper .vc-law { text-align:center; font-size:9.5pt; margin:0 0 .9em; }
+.vc-draft { font-size:9.5pt; text-align:center; border-bottom:1px solid #666; padding-bottom:4px; margin-bottom:10px }
+.vc-meta-line { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 16px; margin-bottom:.6em }
+.vc-party { margin:.55em 0; break-inside:avoid; }
+.vc-party>b { display:block; margin-bottom:3px; text-decoration:underline }
+.vc-detail { display:grid; grid-template-columns:max-content minmax(0,1fr); align-items:end; gap:8px; min-height:1.75em; margin:2px 0 }
+.vc-detail>span:last-child { min-height:1.4em; border-bottom:1px solid #555; overflow-wrap:anywhere }
+.vc-paper table.vc-tbl { width:100%; border-collapse:collapse; margin:.65em 0; color:inherit; font-size:10pt }
+.vc-paper table.vc-tbl :is(th,td) { border-bottom:1px solid #777; padding:.3em .35em; font:inherit; letter-spacing:normal; text-transform:none; white-space:normal; color:inherit; background:#fff; text-align:left }
+.vc-paper table.vc-tbl th { font-weight:700 }
+.vc-paper table.vc-tbl :is(th,td):last-child { text-align:right }
+.vc-paper table.vc-tbl thead { display:table-header-group }
+.vc-paper table.vc-tbl tr { break-inside:avoid }
+.vc-paper .vc-en { font-size:10pt }
+.vc-promise { border-top:1px solid #222; padding-top:.5em; }
+.vc-sign { display:flex; justify-content:space-between; gap:12px; text-align:center; margin-top:12mm; break-inside:avoid }
+.vc-sign>div { flex:1; min-width:0; font-size:9.5pt; }
+.vc-sign-space { min-height:9mm; border-bottom:1px solid #222; margin-bottom:5px }
+.vc-rev-lbl { font-size:8.5pt }
+.vc-rev-box { width:22mm; height:14mm; border:1px dashed #777; margin:3px auto; background:#fff }
+.vc-witness { display:grid; grid-template-columns:1fr 1fr; gap:16mm; margin-top:7mm; break-inside:avoid }
+.vc-witness-person { min-width:0; font-size:9.5pt; }
+.vc-notary { border-top:1px solid #777; min-height:15mm; text-align:right; padding-top:5px; margin-top:12mm; font-size:9.5pt; break-inside:avoid }
+.vc-paper.vc-stamp .vc-sheet-1 { padding-top:56mm }
+@media print {
+  #printArea .vc-sheet { padding:3mm 11mm 0 !important; margin:0 !important }
+  #printArea :is(.vc-sheet-2,.vc-annexure) { break-before:page; page-break-before:always }
+  #printArea .vc-paper.vc-stamp .vc-sheet-1 { padding-top:56mm !important }
+  #printArea .vc-paper { font-family:"Noto Serif Devanagari","Noto Sans Devanagari",serif !important }
+  #printArea .vc-sign { margin-top:6mm }
+}
+@media screen and (max-width:480px) {
+  .vc-fields { grid-template-columns:minmax(0,1fr) }
+}

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="mr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090a0d" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://vyaj-cases-pro.web.app; script-src 'self' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://accounts.google.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://accounts.google.com; font-src 'self' data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com https://accounts.google.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <title>Vyaj Cases Pro — कोर्ट केसेस</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon-192.png" />
+  <link rel="stylesheet" href="./css/design-system.css?v=1.0" />
+  <link rel="stylesheet" href="./css/themes-enterprise.css" />
+  <link rel="stylesheet" href="./css/print-a4.css?v=1.0" />
+  <script defer src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js" crossorigin="anonymous"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js" crossorigin="anonymous"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js" crossorigin="anonymous"></script>
+</head>
+<body>
+  <div id="splashScreen">
+    <div class="splash-title">Vyaj Cases Pro</div>
+    <div class="splash-sub">स्वतंत्र कोर्ट केसेस व्यवस्थापन</div>
+  </div>
+  <div id="printArea"></div>
+
+  <section id="authScreen" class="hidden" style="max-width:420px; margin:40px auto; padding:20px;">
+    <h2 style="margin:0 0 6px;">Vyaj Cases Pro लॉगिन</h2>
+    <p class="muted" style="margin:0 0 14px;">तुमच्या स्वतंत्र Cases खात्यात प्रवेश करा.</p>
+    <form id="emailLoginForm" style="display:flex; flex-direction:column; gap:10px;">
+      <input type="email" id="loginEmail" placeholder="तुमचा Gmail पत्ता" autocomplete="username" />
+      <input type="password" id="loginPassword" placeholder="पासवर्ड" autocomplete="current-password" />
+      <button type="submit" class="primary">ईमेल/पासवर्डने लॉगिन करा</button>
+      <button type="button" id="googleLoginBtn" class="success">Google Sign-In</button>
+      <div id="authMsg" class="muted" style="text-align:center;" role="status" aria-live="polite"></div>
+    </form>
+  </section>
+
+  <div id="appShell" class="hidden">
+    <header class="app-header">
+      <div class="header-left">
+        <div class="header-brand-wrap">
+          <span class="header-brand">Vyaj Cases Pro</span>
+          <div class="header-status-sub">
+            <span id="netBadge" class="badge paid">Online</span>
+            <span id="userEmailLabel" class="muted" style="font-size:0.75rem;"></span>
+          </div>
+        </div>
+      </div>
+      <div class="header-right" style="display:flex; gap:6px; align-items:center;">
+        <button type="button" id="importCasesBtn" class="sm">Import Backup</button>
+        <input type="file" id="importCasesFile" accept="application/json" class="hidden" />
+        <button type="button" id="exportCasesBtn" class="sm">Export</button>
+        <button type="button" id="logoutBtn" class="sm">Logout</button>
+      </div>
+    </header>
+    <main class="container" style="padding:20px; text-align:center;">
+      <button type="button" id="openCasesBtn" class="primary" style="padding:12px 24px;">कोर्ट केसेस उघडा</button>
+    </main>
+  </div>
+
+  <script type="module" src="./src/main.js?v=1.0"></script>
+</body>
+</html>
