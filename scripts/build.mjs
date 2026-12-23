@@ -1,4 +1,4 @@
-import { mkdir, copyFile, cp, readdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdir, copyFile, cp, readdir, readFile, writeFile, rm, access } from "node:fs/promises";
 import { transform } from "esbuild";
 import { join } from "node:path";
 
@@ -12,6 +12,10 @@ for (const f of ["index.html", "privacy.html", "manifest.json", "icon.png", "ico
 for (const dir of ["css", "src"]) {
   await cp(dir, join(dest, dir), { recursive: true });
 }
+try {
+  await access("src-case-files");
+  await cp("src-case-files", join(dest, "src", "case-files"), { recursive: true });
+} catch {}
 
 async function minifyDir(dir) {
   for (const e of await readdir(dir, { withFileTypes: true })) {
@@ -26,4 +30,4 @@ async function minifyDir(dir) {
 }
 await minifyDir(join(dest, "src"));
 await minifyDir(join(dest, "css"));
-console.log("vyaj-cases-app built & minified cleanly in dist/.");
+console.log("vyaj-cases-app v2.0 built & minified cleanly in dist/.");

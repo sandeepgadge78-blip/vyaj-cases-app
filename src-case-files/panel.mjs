@@ -1,0 +1,346 @@
+import {analyse,matchCases,compatible,hash,storeFile,restoreFile,reviewedCase,refillFromExistingFile,slots,readIndex} from '../features/case-intake.js';
+const FIELD_LABELS={
+borrowerName:"प्रतिवादी नाव (Defendant)",mobile:"प्रतिवादी मोबाईल",cnr:"CNR क्र.",caseNo:"केस क्र.",courtName:"कोर्टाचे नाव",
+claimAmount:"दावा रक्कम (₹)",challan:"कोर्ट फी चलन (₹)",challanGrn:"GRN क्र.",loanDate:"कर्ज दिनांक",
+noticeDate:"नोटीस दिनांक",filingDate:"दाखल दिनांक",hearing:"पुढील सुनावणी",decreeDate:"हुकूमनामा दिनांक",
+chequeBounceDate:"चेक बाऊन्स दिनांक",advocateName:"वकील नाव",advocateMobile:"वकील मोबाईल",
+oppositeAdvocate:"विरुद्ध वकील",judgeName:"न्यायाधीश",trackingNo:"पोस्ट RPAD क्र.",
+plaintiff:"वादी नाव (Plaintiff)",constitutedAttorney:"मुखत्यार (CA/POA)",
+defendantResidenceAddr:"प्रतिवादी घरचा पत्ता",defendantOfficeAddr:"प्रतिवादी ऑफिस पत्ता",
+defendantEmpId:"प्रतिवादी Emp ID",garnisheeEmployer:"नोकरीचे ठिकाण (Garnishee)",
+garnisheeNetSalary:"निव्वळ पगार (₹)",claimedRate:"मागणी व्याज (%)",courtInterestPct:"कोर्ट मंजूर व्याज (%)",
+decreePrincipal:"हुकूमनामा मुद्दल (₹)",serviceResult:"समन्स स्थिती",licenseNo:"परवाना क्र."
+};
+function el(tag,text='',parent){
+const node=document.createElement(tag);
+node.textContent=text;
+parent?.append(node);
+return node;
+}
+function option(sel,label,value){sel.add(new Option(label,value))}
+function button(parent,title,fn){
+const b=el('button',title,parent);b.type='button';
+b.onclick=async()=>{if(b.disabled)return;b.disabled=true;try{await fn()}catch(e){alert(e.message)}finally{b.disabled=false}};
+return b;
+}
+function pageList(tags){
+const groups=[];
+for(const [i,t] of tags.entries()){
+if(groups.at(-1)?.tag===t)groups.at(-1).end=i+1;
+else groups.push({tag:t,start:i+1,end:i+1});
+}
+return groups;
+}
+export function openFiles(api){
+const {selected,cases,check,borrowers}=api;
+check();
+const root=el('dialog','',document.body);
+root.style.cssText='box-sizing:border-box;overflow-wrap:anywhere;width:min(94vw,650px);max-height:88vh;overflow:auto;padding:18px;border:1px solid #8293a2;border-radius:14px;color:CanvasText;background:Canvas';
+root.classList.add("case-file-review");
+el("style",`
+dialog.case-file-review :is(input,select,button){box-sizing:border-box;max-width:100%;min-width:0}
+dialog.case-file-review label{display:block;margin:10px 0}
+dialog.case-file-review label input:not([type=checkbox]){display:block;width:100%}
+dialog.case-file-review [data-pending]{margin:6px 0;font-weight:600}
+dialog.case-file-review [data-page]{border-bottom:1px solid #8996a655;display:grid;grid-template-columns:2em 1fr;align-items:center}
+dialog.case-file-review [data-page] small{grid-column:1/-1}
+dialog.case-file-review [data-page] select{width:100%}
+dialog.case-file-review button:disabled{opacity:.6}
+`,root);
+let busy=false, saving=false;
+const controller=new AbortController();
+const guard=setInterval(()=>{try{check()}catch{root.close()}},500);
+root.addEventListener('close',()=>{controller.abort();clearInterval(guard)});
+root.oncancel=e=>{if(saving)e.preventDefault()};
+root.onclose=()=>root.remove();
+button(root,'Close',()=>{if(!saving)root.close()});
+el('h3',selected?.borrowerName||'📥 Smart PDF Auto-Import',root);
+el('p','PDF, JPG, PNG किंवा WebP निवडा. सर्व तपशील व कागदपत्रे आपोआप भरली जातील.',root);
+for(const r of selected?.caseFiles||[]){
+const details=el('details','',root);
+el('summary',r.fileName+' · '+r.tags.length+' pages',details);
+if(r.inferred?.length)el("p","Layout suggestions · p. "+r.inferred.join(", "),details);
+for(const [k,v] of Object.entries(r.fields))el('div',(FIELD_LABELS[k]||k)+' · '+v+' (प. '+(r.source[k]||'manual')+')',details);
+for(const event of r.events||[])el("p",event.kind+" · प. "+event.page+" · "+Object.values(event.facts).join(" · "),details);
+let url;
+root.addEventListener('close',()=>{if(url)URL.revokeObjectURL(url)});
+for(const g of pageList(r.tags)){
+button(details,g.tag+' · '+g.start+'–'+g.end,async()=>{
+check();
+if(!url){
+const pdf=await restoreFile(r,id=>api.read(selected.id,id));
+check();if(!root.open)return;
+url=URL.createObjectURL(pdf);
+}
+const a=el('a','Open PDF · p. '+g.start,details);
+a.rel='noopener noreferrer';a.target='_blank';a.href=url+'#page='+g.start;a.click();
+});
+}
+}
+const input=el('input','',root);input.type='file';input.accept='.pdf,.jpg,.jpeg,.png,.webp';
+const status=el('p','',root),result=el('section','',root);
+async function processFile(file,refillTarget=null){
+result.replaceChildren();
+input.disabled=busy=true;
+try{
+check();
+const header=new Uint8Array(await file.slice(0,8).arrayBuffer());
+const webp=await file.slice(0,4).text()==="RIFF"&&await file.slice(8,12).text()==="WEBP";
+const kind=webp?"image/webp":header[0]===255&&header[1]===216&&header[2]===255?"image/jpeg":
+header.join(",")==="137,80,78,71,13,10,26,10"?"image/png":(await file.slice(0,5).text()==="%PDF-"?"application/pdf":"");
+if(!kind||file.size>32*1024*1024)throw Error("Choose a PDF, JPG, PNG or WebP up to 32 MB");
+status.textContent="फाईल तपासत आहे…";
+const sha256=await hash(await file.arrayBuffer());
+const existing=refillTarget?null:cases.find(c=>c.caseFiles?.some(r=>r.sha256===sha256));
+if(existing){
+status.textContent="आधीच अपलोड आहे · "+[existing.borrowerName,existing.caseNo,existing.cnr].filter(Boolean).join(" · ");
+button(result,"📂 सेव्ह केलेली कागदपत्रे उघडा",async()=>{check();root.close();await api.refresh(existing.id,true)});
+button(result,"🔄 पुन्हा स्कॅन करून सर्व तपशील व पाने अपडेट करा",async()=>{await processFile(file,existing)});
+if(api.removeFile)button(result,"🗑️ ही चुकीची PDF हटवा",async()=>{if(!confirm("ही PDF कायमची हटवायची का?"))return;await api.removeFile(existing,sha256);root.close();await api.refresh(existing.id,true)});
+return;
+}
+const {readPages}=await import('./reader.mjs');
+let missed=false;
+const layouts=[];
+let pages;
+if(kind!=="application/pdf"){
+status.textContent="OCR · 1 / 1";
+const image=await createImageBitmap(file);
+let worker;
+try{
+check();controller.signal.throwIfAborted();
+const scale=Math.min(1,2100/Math.max(image.width,image.height));
+const canvas=document.createElement("canvas");
+canvas.width=Math.ceil(image.width*scale);canvas.height=Math.ceil(image.height*scale);
+canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
+const {bounded:limit}=await import("./reader.mjs");
+worker=await limit((await api.ocr()).createWorker("mar+eng"),60000);
+controller.signal.throwIfAborted();
+const {data}=await limit(worker.recognize(canvas),45000);
+pages=[(data.confidence>=30||/[\u0900-\u097f]{3}|[A-Za-z]{4}/.test(data.text||""))?data.text.slice(0,80000):""];
+missed=!pages[0];
+canvas.width=1;canvas.height=1;
+}catch{pages=[""];missed=true}finally{image.close();await worker?.terminate().catch(()=>{})}
+}else pages=await readPages(file,(n,total,phase="PDF")=>{check();status.textContent=phase+" · "+n+" / "+total},api.ocr?async()=>{
+const tess=await api.ocr();
+check();return tess.createWorker("mar+eng");
+}:undefined,controller.signal,()=>{missed=true},layouts);
+if(!root.open)return;
+check();
+const data=analyse(pages,layouts),match=matchCases(cases,data);
+if(!refillTarget&&match.blocked)throw Error('Multiple CNRs or duplicate case records. Review separately.');
+const locked=refillTarget||selected;
+if(locked&&(!compatible(locked,data.fields)||(!refillTarget&&match.exact&&match.candidates[0].id!==locked.id)))throw Error('CNR belongs to another case');
+const suggestion=locked||(match.exact?match.candidates[0]:data.tags.includes("Execution")?null:match.suggested);
+status.textContent=refillTarget?'पुन्हा स्कॅन पूर्ण · रिकामे तपशील भरा':match.exact?'CNR जुळला':selected?'निवडलेली केस':suggestion?'जुळणारी केस सुचवली · तपासून सेव्ह करा':'तपशील तयार आहेत · सेव्ह करा';
+if(data.inferred.length)el("p","लेआउट अंदाज · प. "+data.inferred.join(", "),result);
+if(missed)el("p","काही पानांचे OCR अपूर्ण आहे. सेव्ह करण्यापूर्वी तपासा.",result);
+if(!pages.some(t=>/[\p{L}]{2}/u.test(t)))el("p","मजकूर सापडला नाही. मूळ फाईल सेव्ह होईल.",result);
+const target=el('select','',result);
+option(target,'केस निवडा','');
+for(const c of locked?[locked]:match.exact?match.candidates:[...new Set([...match.candidates,...cases])]){
+if(compatible(c,data.fields))option(target,[c.borrowerName,c.caseNo,c.cnr,c.status].filter(Boolean).join(' · '),c.id);
+}
+if(!locked&&!match.exact)option(target,'✨ नवीन केस तयार करा (New Case)','+');
+if(suggestion)target.value=suggestion.id;
+else if(!locked&&!match.exact&&match.candidates.length===0&&data.fields.borrowerName)target.value='+';
+if(!locked&&!suggestion&&match.candidates.length>0){const w=el("p","⚠️ याच व्यक्तीची आधीची केस सापडली आहे! डुप्लिकेट टाळण्यासाठी वरून जुनी केस निवडा.",result);w.style.cssText="color:#f59e0b;font-weight:700;margin:6px 0";}
+const type=el('select','',result);
+for(const t of ['summary37','civil','execution','ni138','notice'])option(type,t,t);
+const joinedFirst=pages.slice(0,5).join("\n");
+if(data.tags.includes("Execution"))type.value="execution";
+else if(/section\s*138\b|n\.?i\.?\s*act/i.test(joinedFirst))type.value="ni138";
+else if(/sum(?:mary)?\s*(?:civil\s*)?suit|order\s*(?:xxxvii|37)/i.test(joinedFirst))type.value="summary37";
+else type.value="civil";
+const parent=el("select","",result);
+option(parent,"मूळ केस (दरखास्त असल्यास)…","");
+for(const c of cases)if(c.caseType!=="execution"&&c.id!==locked?.id)option(parent,[c.borrowerName,c.caseNo,c.cnr].filter(Boolean).join(" · "),c.id);
+const changes=el("p","",result);
+function showTarget(){
+type.hidden=target.value!=="+";
+const c=cases.find(x=>x.id===target.value);
+parent.hidden=(c?.caseType||type.value)!=="execution";
+parent.value=c?.parentCaseId||(match.candidates.length===1&&match.candidates[0].caseType!=="execution"?match.candidates[0].id:"");
+const differences=Object.entries(data.fields).filter(([key,v])=>c?.[key]&&String(c[key])!==String(v));
+changes.textContent=differences.map(([k,v])=>(FIELD_LABELS[k]||k)+" · जुने "+c[k]+" / PDF "+v).join(" | ");
+}
+type.onchange=target.onchange=showTarget;showTarget();
+el('h4','ऑटो-फिल तपशील (Auto-filled details)',result);
+if(data.conflicts.length)el("p","विसंगत मूल्ये वगळली · "+data.conflicts.join(", "),result);
+const editors=new Map();
+for(const k of new Set(["borrowerName","mobile","cnr","caseNo","courtName","claimAmount","decreePrincipal","courtInterestPct","courtInterestStartDate","decreeDate","challan","challanGrn","loanDate","noticeDate","filingDate","hearing","advocateName","advocateMobile","trackingNo",...Object.keys(data.fields)])){
+if(!["borrowerName","cnr","caseNo","courtName","claimAmount"].includes(k)&&!data.fields[k])continue;
+const cell=el("label",(FIELD_LABELS[k]||k)+(data.source[k]?" · प. "+data.source[k]:" · manual"),result);
+const field=el("input","",cell);field.value=data.fields[k]||"";field.maxLength=150;
+field.readOnly=k==="cnr"&&Boolean(field.value);editors.set(k,field);
+}
+for(const event of data.events)el("p",event.kind+" · प. "+event.page+" · "+Object.entries(event.facts).map(([k,v])=>k+" "+v).join(" · "),result);
+const tags=[...data.tags];
+const preview=el('a','मूळ फाईल पहा (Review)',result);
+preview.href=URL.createObjectURL(file.slice(0,file.size,kind));preview.target='_blank';preview.rel='noopener noreferrer';
+root.addEventListener('close',()=>URL.revokeObjectURL(preview.href));
+const summary=el("p","",result);
+summary.dataset.pending="";summary.setAttribute("role","status");
+const advanced=el("details","",result);
+el("summary","कागदपत्रे विभाग · बदल करायचे असल्यास",advanced);
+advanced.addEventListener("toggle",function buildEditor(){
+if(!advanced.open)return;
+advanced.removeEventListener("toggle",buildEditor);
+const controls=[];
+const all=el('select','',advanced);option(all,'Assign page range…','');
+const start=el("input","",advanced),end=el("input","",advanced);
+for(const x of [start,end]){x.type="number";x.min="1";x.max=String(pages.length);x.value="1";x.style.width="5em"}
+start.setAttribute("aria-label","From page");end.setAttribute("aria-label","To page");
+for(const slot of slots)option(all,slot,slot);
+button(advanced,"Apply range",()=>{
+if(!all.value||!start.checkValidity()||!end.checkValidity()||!start.value||!end.value||+end.value<+start.value)throw Error("Check page range");
+tags.fill(all.value,+start.value-1,+end.value);
+for(const x of controls.slice(+start.value-1,+end.value))x.value=all.value;
+updateReview();
+});
+const list=el('div','',advanced);list.style.cssText='max-height:32vh;overflow:auto';
+for(const [i,tag] of data.tags.entries()){
+const row=el('div','',list);row.style.padding='5px';row.dataset.page=String(i+1);
+el('b',(i+1)+'  ',row);
+const s=el('select','',row);controls.push(s);
+for(const slot of slots)option(s,slot,slot);
+s.value=tag;
+s.setAttribute("aria-label","Page "+(i+1));
+s.addEventListener("change",()=>{tags[i]=s.value;updateReview()});
+el('small',' '+(pages[i].slice(0,90)||'Scan • review manually'),row);
+}
+const indexLabel=el('label','Optional saved page index (.json) ',advanced);
+const indexInput=el('input','',indexLabel);
+indexInput.type='file';indexInput.accept='.json';
+indexInput.onchange=async()=>{
+const f=indexInput.files[0];if(!f||busy)return;
+save.disabled=input.disabled=true;
+try{
+if(f.size>65536)throw Error('Index is too large');
+const loaded=readIndex(JSON.parse(await f.text()),sha256,controls.length);
+tags.splice(0,tags.length,...loaded);
+controls.forEach((s,i)=>s.value=tags[i]);
+status.textContent='Index verified against PDF · '+tags.length+' pages';
+}catch(e){status.textContent=e.message}
+finally{save.disabled=input.disabled=false;updateReview()}
+};
+button(advanced,'Export page index',()=>{
+const groups=pageList(tags).map(({tag,start,end})=>({from:start,to:end,slot:tag}));
+const a=el('a');a.download='case-index.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({version:1,sha256,groups})],{type:'application/json'}));
+a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+});
+});
+function updateReview(){
+const pending=tags.filter(t=>t==="Review").length;
+summary.textContent=(tags.length-pending)+" / "+tags.length+" पाने ओळखली"+(pending?" · "+pending+" अस्पष्ट पाने मूळ फाईलसह जतन":"");
+}
+const label=el("label","",result);
+const apply=el("input","",label);apply.type="checkbox";apply.checked=true;
+label.append(" PDF मधील सर्व तपशील, तारखा व हिशोब ऑटो-फिल करा");
+const owLbl=el("label","",result);owLbl.style.display="block";
+const overwrite=el("input","",owLbl);overwrite.type="checkbox";overwrite.checked=true;
+owLbl.append(" जुनी चुकीची माहिती PDF मधील अचूक माहितीने बदला (Overwrite)");
+const save=button(result,refillTarget?'✅ रिकामे तपशील अपडेट करा':'✅ सेव्ह व फाईल करा',async()=>{
+check();
+if(!target.value)throw Error('कृपया केस निवडा');
+const fields=Object.fromEntries([...editors].map(([k,inp])=>[k,inp.value.trim()]).filter(([,v])=>v));
+if(fields.cnr){
+fields.cnr=fields.cnr.replace(/[\s-]/g,"").toUpperCase();
+if(!/^[A-Z0-9]{16}$/.test(fields.cnr))throw Error("Check CNR");
+if(cases.some(x=>x.id!==target.value&&x.cnr?.replace(/[\s-]/g,"").toUpperCase()===fields.cnr))throw Error("CNR belongs to another case");
+}
+if(target.value==="+"&&!fields.borrowerName)throw Error("प्रतिवादीचे नाव टाका");
+const c=refillTarget||(target.value==='+'?api.create(fields.borrowerName,type.value,fields.cnr,sha256):cases.find(x=>x.id===target.value));
+if(!c||(!apply.checked&&!c.cnr&&fields.cnr))throw Error('Confirm CNR before creating a case');
+if(!refillTarget&&c.borrowerName&&fields.borrowerName&&fields.borrowerName.toLowerCase()!==c.borrowerName.toLowerCase()&&!confirm("वेगळी नावे: "+c.borrowerName+" / "+fields.borrowerName+". खात्री आहे का?"))return;
+if(!refillTarget&&target.value==="+"&&match.candidates.length&&!confirm("समान नावाची केस आधीच आहे. वेगळी नवीन केस बनवायची का?"))return;
+const staged=[],record={sha256,mime:kind,roles:data.roles.map((role,i)=>tags[i]===data.tags[i]?role:"Review"),
+starts:data.starts,titles:Object.fromEntries(Object.entries(data.titles).filter(([n])=>tags[n-1]==="Review")),
+fileName:file.name.slice(0,180),tags:[...tags],inferred:data.inferred.filter(n=>tags[n-1]===data.tags[n-1]),
+fields,events:data.events.map(e=>({...e,kind:tags[e.page-1]})),originalFields:data.fields,source:data.source,
+pageTexts:data.pageTexts,verified:false,pageSubDocIds:staged,uploadedAt:new Date().toISOString()};
+const next=refillTarget
+?refillFromExistingFile(c,fields,record,apply.checked,borrowers,overwrite.checked)
+:reviewedCase(c,fields,record,apply.checked,borrowers,overwrite.checked);
+if(!parent.hidden&&parent.value&&next.caseType==="execution")next.parentCaseId=parent.value;
+saving=true;
+input.disabled=busy=true;save.disabled=true;
+try{
+if(!refillTarget){
+await storeFile(file,(id,url)=>{check();status.textContent='अपलोड होत आहे (भाग '+staged.length+')…';return api.write(c.id,id,url)},staged);
+}
+check();await api.save(next);
+}catch(e){
+for(let i=0;i<staged.length;i+=6)await api.discard(c.id,staged.slice(i,i+6)).catch(()=>{status.textContent='Check incomplete upload'});
+throw e;
+}finally{input.disabled=busy=saving=false}
+root.close();await api.refresh(next.id);
+});
+updateReview();
+}catch(e){status.textContent=e.message}finally{input.disabled=busy=false}
+}
+input.onchange=async()=>{
+const file=api.initial||input.files[0];api.initial=null;
+if(!file||busy)return;
+await processFile(file,null);
+};
+root.showModal();
+if(api.initial)void input.onchange();
+}
+export async function showGroup(api){
+const {selected:c,record,group:g,check}=api;
+check();
+const dialog=el("dialog","",document.body);
+dialog.style.cssText="width:min(96vw,780px);max-height:90vh;box-sizing:border-box;overflow:auto;padding:12px;color:CanvasText;background:Canvas;border-radius:12px";
+const controller=new AbortController();
+let url;
+const guard=setInterval(()=>{try{check()}catch{dialog.close()}},500);
+dialog.onclose=()=>{controller.abort();clearInterval(guard);if(url)URL.revokeObjectURL(url);dialog.remove()};
+button(dialog,"Close",()=>dialog.close());
+el("strong",g.title+" · "+g.role,dialog);
+const status=el("p","Verifying original…",dialog);
+dialog.showModal();
+try{
+const pdf=await restoreFile(record,id=>{check();controller.signal.throwIfAborted();return api.read(c.id,id)});
+check();if(!dialog.open)return;
+url=URL.createObjectURL(pdf);
+const link=el("a","⬇️ मूळ PDF डाउनलोड करा · "+record.fileName,dialog);
+link.href=url;link.download=record.fileName;link.style.cssText="display:block;margin:6px 0 8px;word-break:break-word";
+if(pdf.type!=="application/pdf"){
+const image=el("img","",dialog);image.style.width="100%";image.src=url;status.textContent="Verified original";return;
+}
+const {readPages}=await import("./reader.mjs");
+await readPages(pdf,undefined,undefined,controller.signal,undefined,undefined,async doc=>{
+check();controller.signal.throwIfAborted();
+let at=g.start;
+const total=g.end-g.start+1;
+const nav=el("div","",dialog);nav.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0";
+const prev=el("button","← मागील",nav),next=el("button","पुढील →",nav);
+let jump=null;
+if(total>1){
+jump=el("select","",nav);jump.style.cssText="min-height:40px;padding:4px 8px";
+for(let p=g.start;p<=g.end;p++)option(jump,"पान "+(p-g.start+1)+" / "+total+" (PDF #"+p+")",String(p));
+jump.onchange=()=>draw(Number(jump.value)).catch(e=>{status.textContent=e.message});
+}
+prev.onclick=()=>draw(at-1).catch(e=>{status.textContent=e.message});
+next.onclick=()=>draw(at+1).catch(e=>{status.textContent=e.message});
+const canvas=el("canvas","",dialog);canvas.style.cssText="width:100%;display:block;margin:8px auto";
+async function draw(n){
+if(n<g.start||n>g.end)return;
+check();controller.signal.throwIfAborted();
+prev.disabled=next.disabled=true;
+const page=await doc.getPage(n);
+try{
+const view=page.getViewport({scale:1});
+const viewport=page.getViewport({scale:Math.min(2.5,1900/Math.max(view.width,view.height))});
+canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+await page.render({canvas,viewport}).promise;
+check();at=n;if(jump)jump.value=String(n);
+status.textContent="पान "+(n-g.start+1)+" / "+total+" (PDF पृ. "+g.start+"–"+g.end+") · SHA-256 OK";
+}finally{page.cleanup();prev.disabled=at<=g.start;next.disabled=at>=g.end}
+}
+await draw(at);
+if(dialog.open)await new Promise(resolve=>dialog.addEventListener("close",resolve,{once:true}));
+});
+}catch(e){if(dialog.open)status.textContent="Preview unavailable · "+e.message}
+}

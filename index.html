@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#090a0d" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://vyaj-cases-pro.web.app; script-src 'self' https://www.gstatic.com https://apis.google.com https://cdn.jsdelivr.net https://accounts.google.com; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://accounts.google.com; font-src 'self' data:; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://cdn.jsdelivr.net https://tessdata.projectnaptha.com https://accounts.google.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';" />
-  <title>Vyaj Cases Pro — कोर्ट केसेस</title>
+  <title>Vyaj Cases Pro — कोर्ट केसेस Enterprise</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon-192.png" />
-  <link rel="stylesheet" href="./css/design-system.css?v=1.0" />
+  <link rel="stylesheet" href="./css/design-system.css?v=2.0" />
   <link rel="stylesheet" href="./css/themes-enterprise.css" />
-  <link rel="stylesheet" href="./css/print-a4.css?v=1.0" />
+  <link rel="stylesheet" href="./css/print-a4.css?v=2.0" />
   <script defer src="https://www.gstatic.com/firebasejs/13.4.0/firebase-app-compat.js" crossorigin="anonymous"></script>
   <script defer src="https://www.gstatic.com/firebasejs/13.4.0/firebase-auth-compat.js" crossorigin="anonymous"></script>
   <script defer src="https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore-compat.js" crossorigin="anonymous"></script>
@@ -18,45 +18,62 @@
 <body>
   <div id="splashScreen">
     <div class="splash-title">Vyaj Cases Pro</div>
-    <div class="splash-sub">स्वतंत्र कोर्ट केसेस व्यवस्थापन</div>
+    <div class="splash-sub">Enterprise 2.0 • स्वतंत्र कोर्ट केसेस व्यवस्थापन</div>
   </div>
   <div id="printArea"></div>
 
+  <!-- लॉगिन स्क्रीन -->
   <section id="authScreen" class="hidden" style="max-width:420px; margin:40px auto; padding:20px;">
     <h2 style="margin:0 0 6px;">Vyaj Cases Pro लॉगिन</h2>
-    <p class="muted" style="margin:0 0 14px;">तुमच्या स्वतंत्र Cases खात्यात प्रवेश करा.</p>
+    <p class="muted" style="margin:0 0 14px;">तुमच्या स्वतंत्र कोर्ट केसेस खात्यात सुरक्षित प्रवेश करा.</p>
     <form id="emailLoginForm" style="display:flex; flex-direction:column; gap:10px;">
       <input type="email" id="loginEmail" placeholder="तुमचा Gmail पत्ता" autocomplete="username" />
       <input type="password" id="loginPassword" placeholder="पासवर्ड" autocomplete="current-password" />
       <button type="submit" class="primary">ईमेल/पासवर्डने लॉगिन करा</button>
       <button type="button" id="googleLoginBtn" class="success">Google Sign-In</button>
+      <button type="button" id="forgotPassBtn" class="sm" style="background:transparent; border:none; color:var(--accent); text-decoration:underline;">पासवर्ड विसरलात? (Forgot Password)</button>
       <div id="authMsg" class="muted" style="text-align:center;" role="status" aria-live="polite"></div>
     </form>
   </section>
 
+  <!-- मुख्य अ‍ॅप शेल (vyaj-aap सारखाच स्वच्छ हेडर + साइडबार मेन्यू) -->
   <div id="appShell" class="hidden">
     <header class="app-header">
       <div class="header-left">
+        <button type="button" id="menuOpenBtn" class="ham-btn" aria-label="मुख्य मेन्यू">
+          <span></span><span></span><span></span>
+        </button>
         <div class="header-brand-wrap">
-          <span class="header-brand">Vyaj Cases Pro <small style="opacity:.7">v1.2</small></span>
+          <span id="brandTitleText" class="header-brand">Vyaj Cases Pro</span>
           <div class="header-status-sub">
             <span id="netBadge" class="badge paid">Online</span>
-            <span id="userEmailLabel" class="muted" style="font-size:0.75rem;"></span>
+            <span id="syncBadge" class="badge">v2.0</span>
           </div>
         </div>
       </div>
-      <div class="header-right" style="display:flex; gap:6px; align-items:center;">
-        <button type="button" id="importCasesBtn" class="sm">Import Backup</button>
-        <input type="file" id="importCasesFile" accept="application/json" class="hidden" />
-        <button type="button" id="exportCasesBtn" class="sm">Export</button>
-        <button type="button" id="logoutBtn" class="sm">Logout</button>
+      <div class="header-right">
+        <button type="button" id="headerPrivacyBtn" class="header-icon-btn" title="रकमा लपवा / दाखवा (Privacy Mode)" aria-label="Privacy Mode">👁️</button>
+        <button type="button" id="headerLockBtn" class="header-icon-btn" title="App Lock करा" aria-label="App Lock">🔒</button>
+        <button type="button" id="headerBellBtn" class="header-icon-btn" title="स्मार्ट सुनावणी अलर्ट" aria-label="Alerts">
+          🔔 <span id="bellCountPill" class="badge pending" style="padding:0 5px;">0</span>
+        </button>
       </div>
     </header>
-    <main class="container" style="padding:20px; text-align:center;">
-      <button type="button" id="openCasesBtn" class="primary" style="padding:12px 24px;">कोर्ट केसेस उघडा</button>
+
+    <!-- साइडबार ड्रॉवर मेन्यू -->
+    <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+    <aside id="sideDrawer" class="side-drawer hidden"></aside>
+
+    <!-- मुख्य होम डॅशबोर्ड -->
+    <main class="container" style="padding-top:12px; padding-bottom:28px;">
+      <div id="weeklyBackupBanner" class="card-box hidden" style="padding:10px 12px; margin-bottom:10px; border-left:3px solid #f59e0b; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <span style="font-size:0.82rem;">⚠️ ७ दिवसांत Encrypted Backup घेतलेला नाही.</span>
+        <button type="button" id="bannerBackupBtn" class="sm primary">आता घ्या</button>
+      </div>
+      <div id="homeDashboardRoot"></div>
     </main>
   </div>
 
-  <script type="module" src="./src/main.js?v=1.2"></script>
+  <script type="module" src="./src/main.js?v=2.0"></script>
 </body>
 </html>
