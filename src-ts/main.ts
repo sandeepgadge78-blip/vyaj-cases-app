@@ -237,6 +237,25 @@ function wireEvents() {
   updateNetBadge();
 
   $("menuOpenBtn")?.addEventListener("click", openSideDrawer);
+  const patchCasesMenuBtn = () => {
+    const btn = document.querySelector("#courtCasesWorkspace .cos-back-btn") as HTMLElement | null;
+    if (btn && btn.dataset.vcpMenuHook !== "1") {
+      btn.dataset.vcpMenuHook = "1";
+      btn.textContent = "☰";
+      btn.setAttribute("aria-label", "मुख्य मेन्यू");
+      btn.setAttribute("title", "मुख्य मेन्यू");
+    }
+  };
+  new MutationObserver(patchCasesMenuBtn).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest?.("#courtCasesWorkspace .cos-back-btn")) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      openSideDrawer();
+    }
+  }, true);
   $("drawerBackdrop")?.addEventListener("click", closeSideDrawer);
   $("navHomeBtn")?.addEventListener("click", () => { closeSideDrawer(); window.scrollTo({ top: 0, behavior: "smooth" }); });
   $("navCasesBtn")?.addEventListener("click", () => { closeSideDrawer(); void openCasesWorkspace(); });
@@ -321,7 +340,8 @@ async function boot() {
     $("appShell")?.classList.remove("hidden");
 
     const launch = async () => {
-      await refreshHomeData();
+      await openCasesWorkspace();
+      void refreshHomeData();
     };
 
     if (isPinEnabled() && !isUnlockedInSession()) {
