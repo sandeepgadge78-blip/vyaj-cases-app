@@ -98,11 +98,16 @@ async function importCasesFromBackupJson(file: File): Promise<void> {
   const root = unpackTimestamps(parsed?.data && typeof parsed.data === "object" ? parsed.data : parsed);
   const cases: any[] = Array.isArray(root?.courtCases)
     ? root.courtCases
-    : (Array.isArray(root?.cases) ? root.cases : (Array.isArray(root) ? root : []));
+    : (Array.isArray(root?.cases)
+      ? root.cases
+      : (root?.caseData && typeof root.caseData === "object"
+        ? [root.caseData]
+        : (Array.isArray(root) ? root : [])));
   const docs: Array<{ caseId: string; doc: any }> = Array.isArray(root?.courtDocuments) ? root.courtDocuments : [];
 
   if (!cases.length) {
-    showToast("या फाइलमध्ये एकही केस (courtCases) सापडली नाही.", "err");
+    const keys = root && typeof root === "object" ? Object.keys(root).slice(0, 6).join(", ") : typeof root;
+    showToast(`या फाइलमध्ये केसेस नाहीत (Keys: ${keys}). कृपया vyaj-aap मधून पूर्ण Encrypted Backup Vault डाउनलोड करा.`, "err");
     return;
   }
 
