@@ -1,35 +1,31 @@
-const CACHE_NAME = "vyaj-cases-pro-v2-4-0";
-const CORE_ASSETS = [
-  "./index.html",
-  "./manifest.json",
-  "./css/design-system.css",
-  "./css/themes-enterprise.css",
-  "./css/print-a4.css",
-  "./src/main.js"
-];
-
-self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(CORE_ASSETS)).then(() => self.skipWaiting()));
+const prefix="vyaj-cases-pro-";
+const version=prefix+"__RELEASE__";
+const assets=/*ASSETS*/[];
+const sdk=/*SDK*/[];
+const allowed=new Set(assets.map(path=>new URL(path,self.location.href).href));
+self.addEventListener("install",event=>event.waitUntil((async()=>{
+  const cache=await caches.open(version);
+  await cache.addAll(assets.map(path=>new Request(path,{cache:"reload"})));
+  await Promise.allSettled(sdk.map(url=>cache.add(new Request(url,{mode:"cors",credentials:"omit"}))));
+})()));
+self.addEventListener("activate",event=>event.waitUntil((async()=>{
+  for(const key of await caches.keys())if(key.startsWith(prefix)&&key!==version)await caches.delete(key);
+  await self.clients.claim();
+})()));
+self.addEventListener("fetch",event=>{
+  if(event.request.method!=="GET")return;
+  const url=new URL(event.request.url);
+  if(url.origin===self.location.origin){
+    if(url.pathname==="/")url.pathname="/index.html";
+    url.search="";
+    if(!allowed.has(url.href))return;
+  }else if(!sdk.includes(url.href))return;
+  event.respondWith((async()=>{
+    const cache=await caches.open(version);
+    return (await cache.match(url.href))||fetch(event.request);
+  })());
 });
-
-self.addEventListener("activate", (e) => {
-  e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener("fetch", (e) => {
-  if (e.request.method !== "GET") return;
-  const url = new URL(e.request.url);
-  if (url.origin !== self.location.origin) return;
-  e.respondWith(
-    fetch(e.request, { cache: "no-cache" }).then((res) => {
-      if (res && res.status === 200) {
-        const clone = res.clone();
-        caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
-      }
-      return res;
-    }).catch(() => caches.match(e.request))
-  );
+self.addEventListener("notificationclick",event=>{
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow("./"));
 });

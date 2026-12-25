@@ -715,12 +715,14 @@ if(hits.length===1){next.borrowerId=hits[0].id;if(canSet(next.mobile)&&hits[0].m
 return next;
 }
 export function reviewedCase(c:CourtCase,fields:Fields,record:Attachment,apply:boolean,borrowers?:Borrower[],overwrite=false){
+if(apply && record.verified!==true)throw Error("Confirm extracted fields before applying");
 validateReviewedFields(c,fields);
 if(c.caseFiles?.some(x=>x.sha256===record.sha256))throw Error('Already filed');
 const next:CourtCase={...c,caseFiles:[...(c.caseFiles||[]),record]};
 return apply?applyFields(next,fields,borrowers,record.sha256,overwrite):next;
 }
 export function refillFromExistingFile(c:CourtCase,fields:Fields,record:IndexedFile,apply:boolean,borrowers?:Borrower[],overwrite=false){
+if(apply && record.verified!==true)throw Error("Confirm extracted fields before applying");
 validateReviewedFields(c,fields);
 const files=[...(c.caseFiles||[])];
 const idx=files.findIndex(x=>x.sha256===record.sha256);

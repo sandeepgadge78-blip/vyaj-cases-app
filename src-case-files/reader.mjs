@@ -101,7 +101,7 @@ port=new Worker(url,{type:'module'});
 worker=lib.PDFWorker.create({port});
 task=lib.getDocument({worker,data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false,useWasm:false,enableXfa:false,stopAtErrors:false,maxImageSize:16000000});
 const pdf=await bounded(task.promise,60000);
-if(pdf.numPages>220)throw Error('Split files larger than 220 pages');
+if(!preview && pdf.numPages>500)throw Error('Split files larger than 500 pages');
 if(preview)return await preview(pdf);
 const pages=new Array(pdf.numPages).fill("");
 const ocrQueue=[];
@@ -123,19 +123,18 @@ pages[n-1]=s.replace(/[ \t]+/g,' ').trim();
 if(recognize && isNoisyOrLegacyFont(pages[n-1]))ocrQueue.push(n);
 }catch{
 signal?.throwIfAborted();
-if(recognize)ocrQueue.push(n);
-onMiss?.();
+if(recognize)ocrQueue.push(n);else onMiss?.(n);
 }finally{page?.cleanup()}
 }
 if(ocrQueue.length && recognize){
 const digitalHeavy=pdf.numPages>20&&ocrQueue.length<pdf.numPages*0.65;
 const priority=(n)=>n<=5?0:n>=pdf.numPages-3?1:2;
-const ordered=digitalHeavy?[...ocrQueue].sort((a,b)=>priority(a)-priority(b)||a-b).slice(0,20):ocrQueue;
-const ocrStart=Date.now(),ocrBudgetMs=digitalHeavy?75000:150000;
+const ordered=digitalHeavy?[...ocrQueue].sort((a,b)=>priority(a)-priority(b)||a-b):ocrQueue;
+
 let done=0;
 for(const n of ordered){
 signal?.throwIfAborted();
-if(done>0&&Date.now()-ocrStart>ocrBudgetMs){onMiss?.();break;}
+
 done++;
 progress(done,ordered.length,'OCR');
 const canvas=document.createElement('canvas');
@@ -149,11 +148,11 @@ canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
 await bounded(page.render({canvas,viewport}).promise,30000);
 const shape=scanLayout(canvas);
 if(layouts)layouts[n-1]=shape;
-if(shape.ink<0.015)continue;
+if(shape.ink<0.015 || offline){onMiss?.(n);continue;}
 if(!offline){
 if(!ocr){
 try{ocr=await bounded(recognize(),60000)}
-catch(initErr){signal?.throwIfAborted();if(!onMiss)throw initErr;offline=true;onMiss();continue}
+catch(initErr){signal?.throwIfAborted();if(!onMiss)throw initErr;offline=true;onMiss(n);continue}
 }
 const runOcr=async(rotDelta)=>{
 if(rotDelta){
@@ -186,11 +185,11 @@ if(/आधार|aadhaar|year of birth|identification authority|ओळखपत�
 if(txt && (best.conf>=30 || best.rw>=5 || /[\u0900-\u097f]{3}|[A-Za-z]{4}/.test(txt))){
 const existing=pages[n-1];
 pages[n-1]=(existing&&!isNoisyOrLegacyFont(existing)?existing+"\n"+txt:txt).replace(/[ \t]+/g,' ').trim();
-}else onMiss?.();
+}else onMiss?.(n);
 }
 }catch{
 signal?.throwIfAborted();
-onMiss?.();
+onMiss?.(n);
 }finally{
 releaseCanvas(proc);releaseCanvas(canvas);page?.cleanup();
 }

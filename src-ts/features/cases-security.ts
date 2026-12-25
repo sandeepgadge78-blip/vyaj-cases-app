@@ -1,3 +1,4 @@
+import {clearGeminiSession} from "../core/pdf-ai-pro.js";
 // Vyaj Cases Pro v2.0 - Security Lock (PIN + Biometric + Auto-Lock), Profile, Audit Logs & System Guardian
 import { auth, getUserPaths } from "../core/firebase.js";
 import { getState, setState } from "../core/store.js";
@@ -111,6 +112,8 @@ export function markSessionUnlocked(): void {
 }
 
 export function lockSessionNow(): void {
+  clearGeminiSession();
+  document.querySelectorAll("dialog[open]").forEach(d=>(d as HTMLDialogElement).close());
   try { sessionStorage.removeItem(SESSION_UNLOCK_KEY); } catch {}
   if (isPinEnabled()) showPinOverlay({ mode: "unlock" });
 }
@@ -314,10 +317,12 @@ export function loadLocalProfile(): CasesProfile {
 
 export async function syncProfileFromCloud(): Promise<CasesProfile> {
   const local = loadLocalProfile();
-  const uid = getState().user?.uid;
+  const owner = getState().user;
+  const uid = owner?.uid;
   if (!uid) return local;
   try {
     const snap = await getUserPaths(uid).root.collection("meta").doc("profile").get();
+    if (owner!==getState().user) return local;
     if (snap.exists) {
       const d = snap.data() || {};
       const merged: CasesProfile = {
@@ -332,6 +337,7 @@ export async function syncProfileFromCloud(): Promise<CasesProfile> {
       return merged;
     }
   } catch {}
+  if(owner!==getState().user)return local;
   setState({ profile: { bizName: local.bizName, name: local.ownerName } });
   return local;
 }
