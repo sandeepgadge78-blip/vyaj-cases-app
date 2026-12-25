@@ -259,7 +259,7 @@ const {readPages}=await import('./reader.mjs');
 let missed=false;
 const layouts=[];
 let pages;
-let autoAiRes=null;
+let autoAiRes=null,diagErr="";
 const proModEarly=await import('../core/pdf-ai-pro.js').catch(()=>null);
 const hasAiKey=Boolean(proModEarly?.getSavedGeminiKey?.());
 if(kind!=="application/pdf"){
@@ -268,7 +268,7 @@ status.textContent="⚡ Turbo AI Vision फोटो वाचत आहे (2�
 try{
 autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,["Review"],{silent:true});
 pages=[autoAiRes.extractedText||autoAiRes.summaryNote||""];
-}catch{autoAiRes=null;}
+}catch(e){autoAiRes=null;diagErr="AI: "+(e?.message||"अयशस्वी");}
 }
 if(!autoAiRes){
 status.textContent="⚡ फास्ट OCR · 1 / 1";
@@ -295,7 +295,7 @@ if((r2.data.text||"").trim().length>(data.text||"").trim().length||(r2.data.conf
 pages=[(data.confidence>=25||/[\u0900-\u097f]{3}|[A-Za-z]{4}/.test(data.text||""))?data.text.slice(0,80000):""];
 missed=!pages[0];
 canvas.width=1;canvas.height=1;
-}catch{pages=[""];missed=true}finally{image.close();}
+}catch(e){pages=[""];missed=true;diagErr=(diagErr?diagErr+" | ":"")+"OCR: "+(e?.message||"अयशस्वी");}finally{image.close();}
 }
 }else pages=await readPages(file,(n,total,phase="PDF")=>{check();status.textContent=phase+" · "+n+" / "+total},api.ocr?async()=>{
 const tess=await api.ocr();
@@ -404,6 +404,9 @@ catch(e){aiMsg.textContent='⚠️ '+(e?.message||'डाउनलोड अय�
 const filledCnt=Object.keys(data.fields).length;
 el('h4','🎯 ऑटो-फिल तपशील ('+filledCnt+' भरले'+(autoAiRes?.docSlot?' · 🧾 '+autoAiRes.docSlot:'')+')',result);
 if(autoAiRes?.summaryNote){const sn=el('p','⚡ AI सारांश: '+autoAiRes.summaryNote,result);sn.style.cssText='font-size:0.78rem;color:#15803d;font-weight:600;margin:4px 0 8px;';}
+if(diagErr){const de=el('p','⚠️ निदान (Diagnostic): '+diagErr,result);de.style.cssText='font-size:0.76rem;color:#dc2626;font-weight:600;margin:4px 0 8px;background:rgba(220,38,38,0.08);padding:6px 8px;border-radius:6px;';}
+const rawPreview=pages.join('\n').trim();
+if(rawPreview){const rd=el('details','',result);rd.style.margin='4px 0 8px';el('summary','📄 वाचलेला मजकूर पहा ('+rawPreview.length+' अक्षरे)',rd);const pre=el('pre',rawPreview.slice(0,2500),rd);pre.style.cssText='white-space:pre-wrap;font-size:0.72rem;max-height:180px;overflow:auto;padding:6px;background:rgba(148,163,184,0.12);border-radius:6px;';}
 if(data.conflicts.length)el("p","विसंगत मूल्ये वगळली · "+data.conflicts.join(", "),result);
 const editors=new Map();
 for(const k of new Set(["borrowerName","mobile","cnr","caseNo","courtName","claimAmount","decreePrincipal","courtInterestPct","courtInterestStartDate","decreeDate","challan","challanGrn","loanDate","noticeDate","filingDate","hearing","advocateName","advocateMobile","trackingNo",...Object.keys(data.fields)])){

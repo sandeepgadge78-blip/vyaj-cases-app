@@ -166,19 +166,30 @@ Omit any key not clearly present. Never guess or fabricate.`;
     for (const b64 of images) {
         parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
     }
-    const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            contents: [{ parts }],
-            generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
-        })
-    });
-    if (!resp.ok) {
+    const models = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"];
+    let json = null;
+    let lastErr = "";
+    for (const model of models) {
+        const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                contents: [{ parts }],
+                generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
+            })
+        });
+        if (resp.ok) {
+            json = await resp.json();
+            break;
+        }
         const errText = await resp.text().catch(() => "");
-        throw new Error(`Gemini AI एरर (${resp.status}): API Key तपासा. ${errText.slice(0, 80)}`);
+        lastErr = `${model} (${resp.status}): ${errText.slice(0, 100)}`;
+        if (resp.status === 400 || resp.status === 401 || resp.status === 403)
+            break;
     }
-    const json = await resp.json();
+    if (!json) {
+        throw new Error(`Gemini AI एरर: ${lastErr || "API Key किंवा कोटा तपासा"}`);
+    }
     const raw = String(json?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();
     const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     const parsed = JSON.parse(cleaned || "{}");
