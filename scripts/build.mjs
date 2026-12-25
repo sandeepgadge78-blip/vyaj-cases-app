@@ -30,4 +30,9 @@ async function minifyDir(dir) {
 }
 await minifyDir(join(dest, "src"));
 await minifyDir(join(dest, "css"));
+
+const CACHE_VER = "2.0.9";
+const mainJsPath = join(dest, "src", "main.js");
+const mainJsCode = await readFile(mainJsPath, "utf8");
+await writeFile(mainJsPath, mainJsCode.replace(/(\.\/features\/[a-z0-9-]+\.js)(["'])/g, `$1?v=${CACHE_VER}$2`), "utf8");
 console.log("vyaj-cases-app v2.0 built & minified cleanly in dist/.");
