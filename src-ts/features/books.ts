@@ -43,7 +43,7 @@ let searchTimer: number | null = null;
 const on = (e: Element | null, f: () => void) => e?.addEventListener("click", f);
 const jGet = <T>(k: string, fb: T): T => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) as T : fb; } catch { return fb; } };
 const jSet = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { return; } };
-const normLic = (s?: string) => String(s || "").trim().toUpperCase();
+const normLic = (s?: string) => String(s || "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s*-\s*/g, "-").replace(/\s+/g, " ").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").trim().toUpperCase();
 const licKey = (r: { licenseNo?: string }) => normLic(r.licenseNo) || NO_LIC;
 const licLbl = (k: string) => (k === NO_LIC ? "परवाना नाही" : k);
 const dmy = (s: string) => { const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : s || ""; };
@@ -63,7 +63,7 @@ return { lenderName: sv.lenderName ?? (lm?.plaintiffName || st?.profile?.name ||
 function getLicCfg(lic?: string): Cfg {
 const base = getBaseCfg(), k = normLic(lic);
 if (!k || k === NO_LIC) return base;
-const all = jGet<Record<string, Partial<Cfg>>>(K_LCFG, {}), ov = all[k];
+const all = jGet<Record<string, Partial<Cfg>>>(K_LCFG, {}), ov = all[k] || Object.entries(all).find(([key]) => normLic(key) === k)?.[1];
 if (!ov) return { ...base, licenseNo: k };
 return { lenderName: ov.lenderName ?? base.lenderName, lenderAddress: ov.lenderAddress ?? base.lenderAddress, licenseNo: k, openingBalance: Number(ov.openingBalance ?? base.openingBalance), startPageNo: Math.max(1, Number(ov.startPageNo ?? base.startPageNo)), expiryDate: String(ov.expiryDate ?? "") };
 }
