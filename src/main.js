@@ -7,7 +7,7 @@ import { isWeeklyBackupDue } from "./features/cases-vault.js";
 import { computeCaseAlerts } from "./features/cases-suite.js";
 import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = "v2.3.2";
+const APP_VERSION = "v2.3.3";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases = [];
 function getSavedTheme() {

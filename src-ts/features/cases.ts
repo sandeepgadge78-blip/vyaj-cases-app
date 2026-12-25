@@ -1666,15 +1666,19 @@ previewEl.innerHTML = "";
 return;
 }
 const workingList = [...casesCache];
-const planned = new Set();
-currentPlans = drafts.map((d) => {
-const plan = planImport(workingList, d);
-if (planned.has(plan.mergedCase.id)) throw new Error("Repeated case in batch");
+const planned = new Set<string>();
+const isBulkEcourts = drafts.length > 5;
+currentPlans = [];
+for (const d of drafts) {
+try {
+const plan = isBulkEcourts ? buildCaseUpsertPlan(workingList, d) : planImport(workingList, d);
+if (planned.has(plan.mergedCase.id)) continue;
 planned.add(plan.mergedCase.id);
 const idx = workingList.findIndex((x) => x.id === plan.mergedCase.id);
 if (idx >= 0) workingList[idx] = plan.mergedCase; else workingList.push(plan.mergedCase);
-return plan;
-});
+currentPlans.push(plan);
+} catch {}
+}
 renderPlans(warning);
 };
 fileEl?.addEventListener("change", () => { void runAnalyze().catch(e => showToast(e.message, "err")); });
@@ -1684,17 +1688,33 @@ if (!currentPlans.length) return;
 applyBtn.disabled = true;
 let created = 0;
 let updated = 0;
-const batchSize = 5;
+let failed = 0;
+let lastErr = "";
+try {
+const batchSize = 4;
 for (let i = 0; i < currentPlans.length; i += batchSize) {
 const chunk = currentPlans.slice(i, i + batchSize);
 applyBtn.textContent = `⏳ सेव्ह होत आहे (${Math.min(i + chunk.length, currentPlans.length)}/${currentPlans.length})...`;
 await Promise.all(chunk.map(async (p) => {
+try {
 await saveCourtCase(uid, p.mergedCase);
 if (p.action === "create") created++; else updated++;
+} catch (err: any) {
+failed++;
+lastErr = err?.message || "Save error";
+}
 }));
 }
-showToast(`✅ पूर्ण! नवीन केसेस: ${created} • अपडेट: ${updated}`, "ok", 4000);
-await onApplied();
+showToast(
+  `✅ eCourts सिंक पूर्ण! नवीन: ${created} • अपडेट: ${updated}` + (failed ? ` • वगळले: ${failed} (${lastErr.slice(0, 40)})` : ""),
+  failed && !created && !updated ? "err" : "ok",
+  5000
+);
+if (created > 0 || updated > 0) await onApplied();
+} finally {
+applyBtn.disabled = false;
+applyBtn.textContent = `✅ सर्व ${currentPlans.length} केसेस सेव्ह / अपडेट करा`;
+}
 });
 }
 function renderCaseDetailViewHtml(c: CourtCase): string {
