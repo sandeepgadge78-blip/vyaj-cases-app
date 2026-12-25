@@ -5,11 +5,11 @@ import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
 import { listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday, type CourtCase } from "./data/cases-repo.js";
 import { initSecurityWatcher, isPinEnabled, isUnlockedInSession, showPinOverlay, lockSessionNow, syncProfileFromCloud, secureSignOut } from "./features/cases-security.js";
 import { isWeeklyBackupDue } from "./features/cases-vault.js";
-import { computeCaseAlerts, maybeNotifyDailyHearings } from "./features/cases-suite.js";
+import { computeCaseAlerts } from "./features/cases-suite.js";
 import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v2.0.7";
+const APP_VERSION = "v2.0.8";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
@@ -318,7 +318,7 @@ async function refreshHomeData() {
     showToast(e?.message || "केसेस लोड करताना त्रुटी.", "err");
   }
   renderHomeDashboard();
-  maybeNotifyDailyHearings(cachedCases);
+  try { (await import("./features/cases-suite.js")).maybeNotifyDailyHearings?.(cachedCases); } catch {}
 }
 
 async function handleLaunchShortcutOrShare() {
@@ -440,7 +440,7 @@ function wireEvents() {
 async function boot() {
   applyTheme(getSavedTheme());
   initSecurityWatcher();
-  await initOfflinePersistence();
+  await Promise.race([initOfflinePersistence(), new Promise((r) => setTimeout(r, 2000))]);
   wireEvents();
 
   if ("serviceWorker" in navigator) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = "vyaj-cases-pro-v2-0-7";
+const CACHE_NAME = "vyaj-cases-pro-v2-0-8";
 const CORE_ASSETS = [
   "./index.html",
   "./manifest.json",
@@ -24,7 +24,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request, { cache: "no-cache" }).then((res) => {
       if (res && res.status === 200) {
         const clone = res.clone();
         caches.open(CACHE_NAME).then((c) => c.put(e.request, clone));
