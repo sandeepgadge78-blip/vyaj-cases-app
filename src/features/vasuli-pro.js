@@ -443,22 +443,34 @@ export function openVasuliHubModal(cases, saveCase, onRefresh) {
 }
 export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast) {
     const byId = (id) => (id ? cases.find((x) => x.id === id) : undefined);
+    const safeSave = async (btn, updated, okMsg) => {
+        const b = btn;
+        const prev = b.textContent;
+        b.disabled = true;
+        b.textContent = "⏳ सेव्ह होत आहे…";
+        try {
+            await saveCase(updated);
+            showToast(okMsg, "ok");
+            await onRefresh();
+        }
+        catch (e) {
+            showToast("⚠️ सेव्ह एरर: " + (e?.message || "पुन्हा प्रयत्न करा"), "err");
+            b.disabled = false;
+            b.textContent = prev;
+        }
+    };
     shell.querySelectorAll("[data-c-userclose]").forEach((btn) => btn.addEventListener("click", async () => {
         const c = byId(btn.getAttribute("data-c-userclose"));
         if (!c)
             return;
         if (c.userClosed) {
-            await saveCase({ ...c, userClosed: false, userClosedAt: "", userCloseReason: "" });
-            showToast(`🔓 '${c.borrowerName}' पुन्हा मुख्य यादीत उघडली!`, "ok");
-            await onRefresh();
+            await safeSave(btn, { ...c, userClosed: false, userClosedAt: "", userCloseReason: "" }, `🔓 '${c.borrowerName}' पुन्हा मुख्य यादीत उघडली!`);
             return;
         }
         const reason = window.prompt(`'${c.borrowerName}' ही केस बंद (Close) करून बंद यादीत हलवायची का?\nकारण लिहा (उदा. Full Settlement / पूर्ण वसुली / मागे घेतली):`, "Full Settlement");
         if (reason === null)
             return;
-        await saveCase({ ...c, userClosed: true, userClosedAt: todayIso(), userCloseReason: reason.trim() || "बंद केली" });
-        showToast(`🔒 '${c.borrowerName}' बंद केसेसमध्ये हलवली!`, "ok");
-        await onRefresh();
+        await safeSave(btn, { ...c, userClosed: true, userClosedAt: todayIso(), userCloseReason: reason.trim() || "बंद केली" }, `🔒 '${c.borrowerName}' बंद केसेसमध्ये हलवली!`);
     }));
     shell.querySelectorAll("[data-vas-add]").forEach((btn) => btn.addEventListener("click", async () => {
         const c = byId(btn.getAttribute("data-vas-add"));
@@ -486,9 +498,7 @@ export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast
             monthlySalaryAmount: amount,
             salaryReceipts: [...(c.salaryReceipts || []), entry]
         });
-        await saveCase(updated);
-        showToast(`✅ ${formatMonthLabel(month)} — ${inr(amount)} नोंद सेव्ह!`, "ok");
-        await onRefresh();
+        await safeSave(btn, updated, `✅ ${formatMonthLabel(month)} — ${inr(amount)} नोंद सेव्ह!`);
     }));
     shell.querySelectorAll("[data-vas-quick]").forEach((btn) => btn.addEventListener("click", async () => {
         const c = byId(btn.getAttribute("data-vas-quick"));
@@ -506,9 +516,7 @@ export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast
             depositedAt: todayIso()
         };
         const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: [...(c.salaryReceipts || []), entry] });
-        await saveCase(updated);
-        showToast(`⚡ ${formatMonthLabel(month)} (${inr(amount)}) कोर्टात जमा नोंदली!`, "ok");
-        await onRefresh();
+        await safeSave(btn, updated, `⚡ ${formatMonthLabel(month)} (${inr(amount)}) कोर्टात जमा नोंदली!`);
     }));
     shell.querySelectorAll("[data-vas-toggle]").forEach((btn) => btn.addEventListener("click", async () => {
         const c = byId(btn.getAttribute("data-vas-toggle"));
@@ -522,9 +530,7 @@ export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast
             return { ...r, status: toWithdrawn ? "withdrawn" : "court_deposited", withdrawnAt: toWithdrawn ? todayIso() : "" };
         });
         const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: nextReceipts });
-        await saveCase(updated);
-        showToast("✅ वसुली स्थिती अपडेट झाली!", "ok");
-        await onRefresh();
+        await safeSave(btn, updated, "✅ वसुली स्थिती अपडेट झाली!");
     }));
     shell.querySelectorAll("[data-vas-del]").forEach((btn) => btn.addEventListener("click", async () => {
         const c = byId(btn.getAttribute("data-vas-del"));
@@ -534,9 +540,7 @@ export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast
         if (!window.confirm("ही महिन्याची नोंद हटवायची का?"))
             return;
         const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: (c.salaryReceipts || []).filter((r) => r.id !== rid) });
-        await saveCase(updated);
-        showToast("🗑️ नोंद हटवली.", "info");
-        await onRefresh();
+        await safeSave(btn, updated, "🗑️ नोंद हटवली.");
     }));
     shell.querySelectorAll("[data-vas-settle]").forEach((btn) => btn.addEventListener("click", async () => {
         const c = byId(btn.getAttribute("data-vas-settle"));
@@ -552,7 +556,7 @@ export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast
             showToast("तडजोड रक्कम टाका.", "err");
             return;
         }
-        const fullSettlement = { amount, waiverAmount: waiverAmount || undefined, date, mode, note };
+        const fullSettlement = { amount, waiverAmount: waiverAmount > 0 ? waiverAmount : 0, date, mode, note };
         const updated = syncCaseVasuliTotals({
             ...c,
             fullSettlement,
@@ -562,9 +566,7 @@ export function wireVasuliTabEvents(shell, cases, saveCase, onRefresh, showToast
             userClosedAt: shouldClose ? date : c.userClosedAt,
             userCloseReason: shouldClose ? `Full Settlement (${inr(amount)})` : c.userCloseReason
         });
-        await saveCase(updated);
-        showToast(shouldClose ? `🤝 तडजोड (${inr(amount)}) सेव्ह करून केस बंद केली!` : `🤝 तडजोड (${inr(amount)}) सेव्ह झाली!`, "ok");
-        await onRefresh();
+        await safeSave(btn, updated, shouldClose ? `🤝 तडजोड (${inr(amount)}) सेव्ह करून केस बंद केली!` : `🤝 तडजोड (${inr(amount)}) सेव्ह झाली!`);
     }));
     shell.querySelectorAll("[data-vas-pdf]").forEach((b) => b.addEventListener("click", () => {
         const c = byId(b.getAttribute("data-vas-pdf"));
