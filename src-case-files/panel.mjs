@@ -31,6 +31,54 @@ else groups.push({tag:t,start:i+1,end:i+1});
 }
 return groups;
 }
+async function loadHeicConverter(){
+if(typeof window.heic2any==='function')return window.heic2any;
+await new Promise((res,rej)=>{
+const sc=document.createElement('script');
+sc.src='https://cdn.jsdelivr.net/npm/heic2any-lite@1/dist/heic2any.min.js';
+sc.onload=()=>typeof window.heic2any==='function'?res():rej(Error('HEIC converter unavailable'));
+sc.onerror=()=>rej(Error('HEIC converter लोड होऊ शकला नाही (इंटरनेट तपासा)'));
+document.head.append(sc);
+});
+return window.heic2any;
+}
+async function normalizeInputFile(file,onStatus){
+if(!file||!file.size||file.size>32*1024*1024)throw Error('कृपया PDF किंवा फोटो (JPG, PNG, WebP, HEIC) निवडा — कमाल 32 MB.');
+const head=new Uint8Array(await file.slice(0,16).arrayBuffer());
+const txt4=await file.slice(0,4).text();
+const txt5=await file.slice(0,5).text();
+const txt8_12=await file.slice(8,12).text();
+if(txt5==='%PDF-')return{file,kind:'application/pdf'};
+if(txt4==='RIFF'&&txt8_12==='WEBP')return{file,kind:'image/webp'};
+if(head[0]===255&&head[1]===216&&head[2]===255)return{file,kind:'image/jpeg'};
+if(head.slice(0,8).join(',')==='137,80,78,71,13,10,26,10')return{file,kind:'image/png'};
+const ftyp=await file.slice(4,8).text();
+const brand=await file.slice(8,12).text();
+const isHeic=ftyp==='ftyp'&&/^(heic|heix|hevc|hevx|mif1|msf1|heis|heim|avic)$/i.test(brand)||/\.(heic|heif)$/i.test(file.name||'')||/heic|heif/i.test(file.type||'');
+const isOtherImg=(file.type||'').startsWith('image/')||/\.(avif|bmp|gif|jfif|tiff?)$/i.test(file.name||'');
+if(!isHeic&&!isOtherImg)throw Error('कृपया PDF किंवा फोटो (JPG, PNG, WebP, HEIC) निवडा — कमाल 32 MB.');
+onStatus?.(isHeic?'🔄 HEIC फोटो JPG मध्ये रूपांतरित होत आहे…':'🔄 फोटो ऑप्टिमाइझ होत आहे…');
+const outName=(file.name||'photo').replace(/\.[^.]+$/,'')+'.jpg';
+try{
+const bmp=await createImageBitmap(file);
+try{
+const sc=Math.min(1,2200/Math.max(bmp.width,bmp.height));
+const cv=document.createElement('canvas');
+cv.width=Math.ceil(bmp.width*sc);cv.height=Math.ceil(bmp.height*sc);
+cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
+const blob=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.9));
+cv.width=1;cv.height=1;
+if(blob&&blob.size)return{file:new File([blob],outName,{type:'image/jpeg'}),kind:'image/jpeg'};
+}finally{bmp.close();}
+}catch{}
+if(isHeic){
+const conv=await loadHeicConverter();
+const out=await conv({blob:file,toType:'image/jpeg',quality:0.9});
+const jpgBlob=Array.isArray(out)?out[0]:out;
+if(jpgBlob&&jpgBlob.size)return{file:new File([jpgBlob],outName,{type:'image/jpeg'}),kind:'image/jpeg'};
+}
+throw Error('हा फोटो ब्राउझरमध्ये उघडता आला नाही. कृपया JPG/PNG किंवा PDF निवडा.');
+}
 export function openFiles(api){
 const {selected,cases,check,borrowers}=api;
 check();
@@ -55,7 +103,7 @@ root.oncancel=e=>{if(saving)e.preventDefault()};
 root.onclose=()=>root.remove();
 button(root,'Close',()=>{if(!saving)root.close()});
 el('h3',selected?.borrowerName||'📥 Smart PDF Auto-Import',root);
-el('p','PDF, JPG, PNG किंवा WebP निवडा. सर्व तपशील व कागदपत्रे आपोआप भरली जातील.',root);
+el('p','PDF किंवा कोणताही फोटो (JPG, PNG, WebP, HEIC) निवडा. सर्व तपशील व कागदपत्रे आपोआप भरली जातील.',root);
 for(const r of selected?.caseFiles||[]){
 const details=el('details','',root);
 const revCnt=(r.tags||[]).filter(t=>t==="Review").length;
@@ -155,18 +203,16 @@ if(fixedFiles>0&&api.refresh)await api.refresh(unclearJobs[0].c.id,false);
 }
 }
 
-const input=el('input','',root);input.type='file';input.accept='.pdf,.jpg,.jpeg,.png,.webp';
+const input=el('input','',root);input.type='file';input.accept='.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,image/*';
 const status=el('p','',root),result=el('section','',root);
 async function processFile(file,refillTarget=null){
 result.replaceChildren();
 input.disabled=busy=true;
 try{
 check();
-const header=new Uint8Array(await file.slice(0,8).arrayBuffer());
-const webp=await file.slice(0,4).text()==="RIFF"&&await file.slice(8,12).text()==="WEBP";
-const kind=webp?"image/webp":header[0]===255&&header[1]===216&&header[2]===255?"image/jpeg":
-header.join(",")==="137,80,78,71,13,10,26,10"?"image/png":(await file.slice(0,5).text()==="%PDF-"?"application/pdf":"");
-if(!kind||file.size>32*1024*1024)throw Error("Choose a PDF, JPG, PNG or WebP up to 32 MB");
+const norm=await normalizeInputFile(file,msg=>{status.textContent=msg;});
+file=norm.file;
+const kind=norm.kind;
 status.textContent="फाईल तपासत आहे…";
 const sha256=await hash(await file.arrayBuffer());
 const existing=refillTarget?null:cases.find(c=>c.caseFiles?.some(r=>r.sha256===sha256));
@@ -191,11 +237,20 @@ const scale=Math.min(1,2100/Math.max(image.width,image.height));
 const canvas=document.createElement("canvas");
 canvas.width=Math.ceil(image.width*scale);canvas.height=Math.ceil(image.height*scale);
 canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
-const {bounded:limit}=await import("./reader.mjs");
+const {bounded:limit,preprocessForOcr}=await import("./reader.mjs");
+const enhanced=await preprocessForOcr(canvas,false);
 worker=await limit((await api.ocr()).createWorker("mar+eng"),60000);
 controller.signal.throwIfAborted();
-const {data}=await limit(worker.recognize(canvas),45000);
-pages=[(data.confidence>=30||/[\u0900-\u097f]{3}|[A-Za-z]{4}/.test(data.text||""))?data.text.slice(0,80000):""];
+let {data}=await limit(worker.recognize(enhanced),45000);
+enhanced.width=1;enhanced.height=1;
+if((data.confidence||0)<55||(data.text||"").trim().length<40){
+status.textContent="🔬 अस्पष्ट फोटो — Deep Enhance OCR चालू…";
+const deepCv=await preprocessForOcr(canvas,true);
+const r2=await limit(worker.recognize(deepCv),45000);
+deepCv.width=1;deepCv.height=1;
+if((r2.data.text||"").trim().length>(data.text||"").trim().length||(r2.data.confidence||0)>(data.confidence||0))data=r2.data;
+}
+pages=[(data.confidence>=25||/[\u0900-\u097f]{3}|[A-Za-z]{4}/.test(data.text||""))?data.text.slice(0,80000):""];
 missed=!pages[0];
 canvas.width=1;canvas.height=1;
 }catch{pages=[""];missed=true}finally{image.close();await worker?.terminate().catch(()=>{})}
