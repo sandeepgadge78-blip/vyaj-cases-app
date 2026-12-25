@@ -69,12 +69,12 @@ async function fileOrPdfPageToJpegBase64(file, kind, pageNums) {
     if (kind !== "application/pdf") {
         const bmp = await createImageBitmap(file);
         try {
-            const scale = Math.min(1, 1500 / Math.max(bmp.width, bmp.height));
+            const scale = Math.min(1, 1350 / Math.max(bmp.width, bmp.height));
             const c = document.createElement("canvas");
             c.width = Math.ceil(bmp.width * scale);
             c.height = Math.ceil(bmp.height * scale);
             c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-            out.push(c.toDataURL("image/jpeg", 0.84).split(",")[1]);
+            out.push(c.toDataURL("image/jpeg", 0.82).split(",")[1]);
             c.width = 1;
             c.height = 1;
         }
@@ -94,13 +94,13 @@ async function fileOrPdfPageToJpegBase64(file, kind, pageNums) {
             const pg = await pdf.getPage(n);
             try {
                 const vp1 = pg.getViewport({ scale: 1 });
-                const sc = Math.min(2.0, 1500 / Math.max(vp1.width, vp1.height));
+                const sc = Math.min(1.8, 1350 / Math.max(vp1.width, vp1.height));
                 const vp = pg.getViewport({ scale: sc });
                 const c = document.createElement("canvas");
                 c.width = Math.ceil(vp.width);
                 c.height = Math.ceil(vp.height);
                 await pg.render({ canvas: c, viewport: vp }).promise;
-                out.push(c.toDataURL("image/jpeg", 0.82).split(",")[1]);
+                out.push(c.toDataURL("image/jpeg", 0.80).split(",")[1]);
                 c.width = 1;
                 c.height = 1;
             }
@@ -117,9 +117,9 @@ async function fileOrPdfPageToJpegBase64(file, kind, pageNums) {
     }
     return out;
 }
-export async function runAiVisionDeepRead(file, kind, tags) {
+export async function runAiVisionDeepRead(file, kind, tags, opts) {
     let apiKey = getSavedGeminiKey();
-    if (!apiKey)
+    if (!apiKey && !opts?.silent)
         apiKey = promptSetGeminiKey();
     if (!apiKey)
         throw new Error("AI Deep Read साठी Gemini API Key आवश्यक आहे.");
@@ -128,25 +128,40 @@ export async function runAiVisionDeepRead(file, kind, tags) {
     const images = await fileOrPdfPageToJpegBase64(file, kind, targetPages);
     if (!images.length)
         throw new Error("AI स्कॅनसाठी पान तयार करता आले नाही.");
-    const prompt = `You are a legal document OCR & extraction expert for Indian (Maharashtra) court cases in Marathi and English (including handwritten promissory notes, faded stamps, summons, plaints, NI 138 notices, challans).
-Extract ONLY clearly visible facts from these document page images and return STRICT valid JSON (no markdown fences) with these optional string keys:
+    const prompt = `You are an expert Indian (Maharashtra) court document OCR & legal extraction assistant fluent in Marathi (Devanagari), Hindi, and English — including handwritten promissory notes, cheques, return memos, summons, plaints, Form 10, vakalatnamas, challans, and notices.
+Extract ONLY clearly visible facts from these document image(s) and return STRICT valid JSON (no markdown fences) with these optional string keys:
 {
   "borrowerName": "Defendant / Opponent / Borrower full name",
-  "mobile": "10-digit mobile if visible",
+  "plaintiff": "Plaintiff / Complainant name if visible",
+  "mobile": "10-digit mobile number if visible",
   "cnr": "16-character alphanumeric CNR without spaces if visible",
-  "caseNo": "Case number e.g. Summary Suit 100925/2025 or SCC 123/2025",
+  "caseNo": "Case number e.g. Summary Civil Suit 100346/2026 or SCC 123/2025",
   "courtName": "Court name",
-  "claimAmount": "Numeric claim/principal/cheque amount digits only",
+  "claimAmount": "Numeric claim/principal/cheque amount digits only (no commas or Rs)",
+  "challan": "Numeric court fee challan amount digits only if visible",
+  "challanGrn": "GRN / Challan number if visible",
   "courtInterestPct": "Interest rate number only if stated",
+  "claimedRate": "Claimed interest rate number only if stated",
   "loanDate": "YYYY-MM-DD if visible",
   "noticeDate": "YYYY-MM-DD if visible",
   "filingDate": "YYYY-MM-DD if visible",
   "hearing": "YYYY-MM-DD next hearing date if visible",
+  "decreeDate": "YYYY-MM-DD decree/judgment date if visible",
+  "chequeBounceDate": "YYYY-MM-DD cheque dishonour/return date if visible",
   "advocateName": "Advocate name if visible",
-  "challanGrn": "GRN / Challan number if visible",
-  "summaryNote": "1 short Marathi sentence summarizing what was read from unclear/handwritten pages"
+  "advocateMobile": "Advocate 10-digit mobile if visible",
+  "oppositeAdvocate": "Opposite advocate name if visible",
+  "judgeName": "Judge name if visible",
+  "trackingNo": "India Post / RPAD tracking number if visible",
+  "defendantResidenceAddr": "Defendant residential address if visible",
+  "defendantOfficeAddr": "Defendant office/employer address if visible",
+  "garnisheeEmployer": "Employer / Garnishee name if visible",
+  "licenseNo": "Money lending licence number if visible",
+  "docSlot": "Pick ONE best matching document type from: Plaint, Promissory note, Form 10, Notice, Summons, Challan, Vakalatnama, Cheque, Return memo, Affidavit, Order, Decree, Execution, Licence, Ledger, ID proof, Salary slip, Returned envelope, Payment receipt, Settlement, Reply, Exhibit, Review",
+  "extractedText": "Concise clean OCR transcription of the key visible text (max 1500 chars)",
+  "summaryNote": "1 short Marathi sentence summarizing what was read from the document"
 }
-Omit any field that is not clearly present. Never guess or fabricate.`;
+Omit any key not clearly present. Never guess or fabricate.`;
     const parts = [{ text: prompt }];
     for (const b64 of images) {
         parts.push({ inline_data: { mime_type: "image/jpeg", data: b64 } });
@@ -168,9 +183,12 @@ Omit any field that is not clearly present. Never guess or fabricate.`;
     const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
     const parsed = JSON.parse(cleaned || "{}");
     const allowed = [
-        "borrowerName", "mobile", "cnr", "caseNo", "courtName", "claimAmount",
-        "courtInterestPct", "loanDate", "noticeDate", "filingDate", "hearing",
-        "advocateName", "challanGrn"
+        "borrowerName", "plaintiff", "mobile", "cnr", "caseNo", "courtName",
+        "claimAmount", "challan", "challanGrn", "courtInterestPct", "claimedRate",
+        "loanDate", "noticeDate", "filingDate", "hearing", "decreeDate",
+        "chequeBounceDate", "advocateName", "advocateMobile", "oppositeAdvocate",
+        "judgeName", "trackingNo", "defendantResidenceAddr", "defendantOfficeAddr",
+        "garnisheeEmployer", "licenseNo"
     ];
     const fields = {};
     for (const k of allowed) {
@@ -178,7 +196,10 @@ Omit any field that is not clearly present. Never guess or fabricate.`;
         if (v && v !== "null" && v !== "undefined")
             fields[k] = v;
     }
-    return { fields, summaryNote: String(parsed?.summaryNote || "AI Vision विश्लेषण पूर्ण!") };
+    const docSlot = String(parsed?.docSlot || "").trim() || "Review";
+    const extractedText = String(parsed?.extractedText || "").trim().slice(0, 4000);
+    const summaryNote = String(parsed?.summaryNote || "AI Vision विश्लेषण पूर्ण!");
+    return { fields, docSlot, extractedText, summaryNote };
 }
 export async function downloadCleanEnhancedPage(file, kind, pageNum = 1) {
     const srcCanvas = document.createElement("canvas");

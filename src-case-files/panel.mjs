@@ -31,6 +31,19 @@ else groups.push({tag:t,start:i+1,end:i+1});
 }
 return groups;
 }
+let _warmOcrWorker=null,_warmOcrPromise=null;
+async function getWarmOcrWorker(api,limit){
+if(_warmOcrWorker)return _warmOcrWorker;
+if(!_warmOcrPromise){
+_warmOcrPromise=(async()=>{
+const mod=await api.ocr();
+const w=await limit(mod.createWorker("mar+eng"),60000);
+_warmOcrWorker=w;
+return w;
+})().catch(e=>{_warmOcrPromise=null;throw e;});
+}
+return _warmOcrPromise;
+}
 async function loadHeicConverter(){
 if(typeof window.heic2any==='function')return window.heic2any;
 await new Promise((res,rej)=>{
@@ -203,7 +216,26 @@ if(fixedFiles>0&&api.refresh)await api.refresh(unclearJobs[0].c.id,false);
 }
 }
 
-const input=el('input','',root);input.type='file';input.accept='.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,image/*';
+const aiTopBar=el('div','',root);
+aiTopBar.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;margin:8px 0 10px;background:rgba(37,99,235,0.10);border:1px solid rgba(37,99,235,0.32);font-size:0.78rem;';
+const aiTopTxt=el('span','',aiTopBar);
+const refreshAiBar=async()=>{
+const pm=await import('../core/pdf-ai-pro.js').catch(()=>null);
+const hasKey=Boolean(pm?.getSavedGeminiKey?.());
+aiTopTxt.textContent=hasKey?'⚡ Turbo AI Vision चालू (2–3 सेकंदात अचूक मराठी/इंग्रजी स्कॅन)':'💡 2–3 सेकंदात अचूक फोटो स्कॅनसाठी मोफत Gemini AI Key जोडा';
+aiTopBar.style.background=hasKey?'rgba(22,163,74,0.12)':'rgba(37,99,235,0.10)';
+aiTopBar.style.borderColor=hasKey?'rgba(22,163,74,0.38)':'rgba(37,99,235,0.32)';
+};
+button(aiTopBar,'🔑 AI Key',async()=>{
+const pm=await import('../core/pdf-ai-pro.js').catch(()=>null);
+if(pm){pm.promptSetGeminiKey();await refreshAiBar();}
+});
+void refreshAiBar();
+const pickRow=el('div','',root);
+pickRow.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0;';
+const input=el('input','',pickRow);input.type='file';input.multiple=true;input.accept='.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.avif,image/*';
+const camInput=el('input','',pickRow);camInput.type='file';camInput.accept='image/*';camInput.setAttribute('capture','environment');camInput.style.display='none';
+button(pickRow,'📷 थेट कॅमेरा फोटो',()=>{if(!busy)camInput.click();});
 const status=el('p','',root),result=el('section','',root);
 async function processFile(file,refillTarget=null){
 result.replaceChildren();
@@ -227,40 +259,64 @@ const {readPages}=await import('./reader.mjs');
 let missed=false;
 const layouts=[];
 let pages;
+let autoAiRes=null;
+const proModEarly=await import('../core/pdf-ai-pro.js').catch(()=>null);
+const hasAiKey=Boolean(proModEarly?.getSavedGeminiKey?.());
 if(kind!=="application/pdf"){
-status.textContent="OCR · 1 / 1";
+if(hasAiKey){
+status.textContent="⚡ Turbo AI Vision फोटो वाचत आहे (2–3 सेकंद)…";
+try{
+autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,["Review"],{silent:true});
+pages=[autoAiRes.extractedText||autoAiRes.summaryNote||""];
+}catch{autoAiRes=null;}
+}
+if(!autoAiRes){
+status.textContent="⚡ फास्ट OCR · 1 / 1";
 const image=await createImageBitmap(file);
-let worker;
 try{
 check();controller.signal.throwIfAborted();
-const scale=Math.min(1,2100/Math.max(image.width,image.height));
+const scale=Math.min(1,1400/Math.max(image.width,image.height));
 const canvas=document.createElement("canvas");
 canvas.width=Math.ceil(image.width*scale);canvas.height=Math.ceil(image.height*scale);
 canvas.getContext("2d").drawImage(image,0,0,canvas.width,canvas.height);
 const {bounded:limit,preprocessForOcr}=await import("./reader.mjs");
 const enhanced=await preprocessForOcr(canvas,false);
-worker=await limit((await api.ocr()).createWorker("mar+eng"),60000);
+const worker=await getWarmOcrWorker(api,limit);
 controller.signal.throwIfAborted();
-let {data}=await limit(worker.recognize(enhanced),45000);
+let {data}=await limit(worker.recognize(enhanced),35000);
 enhanced.width=1;enhanced.height=1;
-if((data.confidence||0)<55||(data.text||"").trim().length<40){
-status.textContent="🔬 अस्पष्ट फोटो — Deep Enhance OCR चालू…";
+if((data.confidence||0)<50||(data.text||"").trim().length<35){
+status.textContent="🔬 अस्पष्ट फोटो — Deep Enhance OCR…";
 const deepCv=await preprocessForOcr(canvas,true);
-const r2=await limit(worker.recognize(deepCv),45000);
+const r2=await limit(worker.recognize(deepCv),35000);
 deepCv.width=1;deepCv.height=1;
 if((r2.data.text||"").trim().length>(data.text||"").trim().length||(r2.data.confidence||0)>(data.confidence||0))data=r2.data;
 }
 pages=[(data.confidence>=25||/[\u0900-\u097f]{3}|[A-Za-z]{4}/.test(data.text||""))?data.text.slice(0,80000):""];
 missed=!pages[0];
 canvas.width=1;canvas.height=1;
-}catch{pages=[""];missed=true}finally{image.close();await worker?.terminate().catch(()=>{})}
+}catch{pages=[""];missed=true}finally{image.close();}
+}
 }else pages=await readPages(file,(n,total,phase="PDF")=>{check();status.textContent=phase+" · "+n+" / "+total},api.ocr?async()=>{
 const tess=await api.ocr();
 check();return tess.createWorker("mar+eng");
 }:undefined,controller.signal,()=>{missed=true},layouts);
 if(!root.open)return;
 check();
-const data=analyse(pages,layouts),match=matchCases(cases,data);
+const data=analyse(pages,layouts);
+if(kind==="application/pdf"&&hasAiKey&&(data.tags.includes("Review")||Object.keys(data.fields).length<2)){
+status.textContent="⚡ Turbo AI Vision अस्पष्ट पाने वाचत आहे…";
+try{autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,data.tags,{silent:true});}catch{}
+}
+if(autoAiRes){
+for(const [k,v] of Object.entries(autoAiRes.fields||{})){
+if(v&&(!data.fields[k]||kind!=="application/pdf")){data.fields[k]=v;data.source[k]="AI";}
+}
+if(autoAiRes.docSlot&&slots.includes(autoAiRes.docSlot)&&data.tags.length===1&&(data.tags[0]==="Review"||kind!=="application/pdf")){
+data.tags[0]=autoAiRes.docSlot;
+}
+}
+const match=matchCases(cases,data);
 if(!refillTarget&&match.blocked)throw Error('Multiple CNRs or duplicate case records. Review separately.');
 const locked=refillTarget||selected;
 if(locked&&(!compatible(locked,data.fields)||(!refillTarget&&match.exact&&match.candidates[0].id!==locked.id)))throw Error('CNR belongs to another case');
@@ -345,13 +401,15 @@ catch(e){aiMsg.textContent='⚠️ '+(e?.message||'डाउनलोड अय�
 });
 }
 
-el('h4','ऑटो-फिल तपशील (Auto-filled details)',result);
+const filledCnt=Object.keys(data.fields).length;
+el('h4','🎯 ऑटो-फिल तपशील ('+filledCnt+' भरले'+(autoAiRes?.docSlot?' · 🧾 '+autoAiRes.docSlot:'')+')',result);
+if(autoAiRes?.summaryNote){const sn=el('p','⚡ AI सारांश: '+autoAiRes.summaryNote,result);sn.style.cssText='font-size:0.78rem;color:#15803d;font-weight:600;margin:4px 0 8px;';}
 if(data.conflicts.length)el("p","विसंगत मूल्ये वगळली · "+data.conflicts.join(", "),result);
 const editors=new Map();
 for(const k of new Set(["borrowerName","mobile","cnr","caseNo","courtName","claimAmount","decreePrincipal","courtInterestPct","courtInterestStartDate","decreeDate","challan","challanGrn","loanDate","noticeDate","filingDate","hearing","advocateName","advocateMobile","trackingNo",...Object.keys(data.fields)])){
 if(!["borrowerName","cnr","caseNo","courtName","claimAmount"].includes(k)&&!data.fields[k])continue;
 const cell=el("label",(FIELD_LABELS[k]||k)+(data.source[k]?" · प. "+data.source[k]:" · manual"),result);
-const field=el("input","",cell);field.value=data.fields[k]||"";field.maxLength=150;
+const field=el("input","",cell);field.value=data.fields[k]||"";field.maxLength=150;if(data.fields[k])field.style.borderLeft="3px solid #16a34a";
 field.readOnly=k==="cnr"&&Boolean(field.value);editors.set(k,field);
 }
 for(const event of data.events)el("p",event.kind+" · प. "+event.page+" · "+Object.entries(event.facts).map(([k,v])=>k+" "+v).join(" · "),result);
@@ -459,10 +517,80 @@ root.close();await api.refresh(next.id);
 updateReview();
 }catch(e){status.textContent=e.message}finally{input.disabled=busy=false}
 }
+async function processBatchPhotos(fileList){
+if(!selected){
+status.textContent='ℹ️ एकाच वेळी अनेक फोटो अपलोड करण्यासाठी आधी ती केस उघडा; पहिला फोटो स्कॅन होत आहे…';
+await processFile(fileList[0],null);
+return;
+}
+result.replaceChildren();
+input.disabled=busy=saving=true;
+let curCase=selected,savedCnt=0,fieldsAdded=0,failedCnt=0;
+try{
+const proModB=await import('../core/pdf-ai-pro.js').catch(()=>null);
+const useAi=Boolean(proModB?.getSavedGeminiKey?.());
+const {bounded:limit,preprocessForOcr}=await import('./reader.mjs');
+for(let i=0;i<fileList.length;i++){
+if(!root.open)break;
+try{
+check();
+status.textContent='📸 ('+(i+1)+'/'+fileList.length+') फोटो तयार होत आहे…';
+const norm=await normalizeInputFile(fileList[i],m=>{status.textContent='📸 ('+(i+1)+'/'+fileList.length+') '+m;});
+const f=norm.file,k=norm.kind;
+const sha=await hash(await f.arrayBuffer());
+if(curCase.caseFiles?.some(r=>r.sha256===sha)){continue;}
+let pages=[''],aiR=null;
+if(k!=='application/pdf'&&useAi){
+status.textContent='⚡ ('+(i+1)+'/'+fileList.length+') Turbo AI Vision स्कॅन…';
+try{aiR=await proModB.runAiVisionDeepRead(f,k,['Review'],{silent:true});pages=[aiR.extractedText||aiR.summaryNote||''];}catch{aiR=null;}
+}
+if(!aiR&&k!=='application/pdf'){
+status.textContent='⚡ ('+(i+1)+'/'+fileList.length+') फास्ट OCR…';
+const bmp=await createImageBitmap(f);
+try{
+const sc=Math.min(1,1400/Math.max(bmp.width,bmp.height));
+const cv=document.createElement('canvas');cv.width=Math.ceil(bmp.width*sc);cv.height=Math.ceil(bmp.height*sc);
+cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
+const enh=await preprocessForOcr(cv,false);
+const w=await getWarmOcrWorker(api,limit);
+const {data:d}=await limit(w.recognize(enh),35000);
+pages=[String(d?.text||'').slice(0,80000)];
+cv.width=1;cv.height=1;enh.width=1;enh.height=1;
+}finally{bmp.close();}
+}
+const analysed=analyse(pages,[]);
+if(aiR){
+for(const [fk,fv] of Object.entries(aiR.fields||{})){if(fv){analysed.fields[fk]=fv;analysed.source[fk]='AI';}}
+if(aiR.docSlot&&slots.includes(aiR.docSlot))analysed.tags[0]=aiR.docSlot;
+}
+fieldsAdded+=Object.keys(analysed.fields).length;
+const staged=[];
+const rec={sha256:sha,mime:k,roles:analysed.roles,starts:analysed.starts,titles:analysed.titles,
+fileName:f.name.slice(0,180),tags:[...analysed.tags],inferred:analysed.inferred,fields:analysed.fields,
+events:analysed.events,originalFields:analysed.fields,source:analysed.source,pageTexts:analysed.pageTexts,
+verified:false,pageSubDocIds:staged,uploadedAt:new Date().toISOString()};
+await storeFile(f,(id,url)=>{check();return api.write(curCase.id,id,url)},staged);
+curCase=reviewedCase(curCase,analysed.fields,rec,true,borrowers,false);
+await api.save(curCase);
+savedCnt++;
+}catch{failedCnt++;}
+}
+status.textContent='✅ बॅच पूर्ण! '+savedCnt+' फोटो सेव्ह झाले ('+fieldsAdded+' तपशील काढले'+(failedCnt?', '+failedCnt+' अयशस्वी':'')+').';
+if(savedCnt>0&&api.refresh)await api.refresh(curCase.id,false);
+}finally{input.disabled=busy=saving=false;}
+}
 input.onchange=async()=>{
-const file=api.initial||input.files[0];api.initial=null;
-if(!file||busy)return;
-await processFile(file,null);
+if(busy)return;
+if(api.initial){const f=api.initial;api.initial=null;await processFile(f,null);return;}
+const files=Array.from(input.files||[]);
+if(!files.length)return;
+if(files.length>1)await processBatchPhotos(files);
+else await processFile(files[0],null);
+};
+camInput.onchange=async()=>{
+if(busy)return;
+const f=camInput.files?.[0];camInput.value='';
+if(f)await processFile(f,null);
 };
 root.showModal();
 if(api.initial)void input.onchange();
