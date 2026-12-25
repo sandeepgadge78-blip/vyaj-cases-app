@@ -165,6 +165,53 @@ const differences=Object.entries(data.fields).filter(([key,v])=>c?.[key]&&String
 changes.textContent=differences.map(([k,v])=>(FIELD_LABELS[k]||k)+" · जुने "+c[k]+" / PDF "+v).join(" | ");
 }
 type.onchange=target.onchange=showTarget;showTarget();
+
+const proMod=await import('../core/pdf-ai-pro.js').catch(()=>null);
+if(proMod){
+const radarBox=el('div','',result);
+radarBox.style.cssText='padding:8px 10px;border-radius:8px;margin:8px 0;background:rgba(59,130,246,0.09);border:1px solid rgba(59,130,246,0.28);font-size:0.78rem;';
+const renderRadar=()=>{
+const r=proMod.computeMissingDocRadar(type.value,data.tags,pages);
+radarBox.innerHTML='<strong>📡 कागदपत्र रडार ('+type.value+'):</strong> '
++(r.found.length?'<span style="color:#16a34a;">✅ '+r.found.join(', ')+'</span>':'')
++(r.missing.length?'<div style="color:#d97706;margin-top:3px;">⚠️ मिसिंग: '+r.missing.join(', ')+'</div>':'<div style="color:#16a34a;margin-top:3px;">🎉 सर्व मुख्य कागदपत्रे सापडली!</div>');
+};
+renderRadar();
+const prevOnChange=type.onchange;
+type.onchange=()=>{prevOnChange?.();renderRadar();};
+
+const proBar=el('div','',result);
+proBar.style.cssText='display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;';
+const aiMsg=el('p','',result);
+aiMsg.style.cssText='font-size:0.76rem;margin:4px 0;color:#2563eb;';
+const aiBtn=button(proBar,'✨ AI Deep Read (अस्पष्ट/हस्तलिखित)',async()=>{
+aiBtn.disabled=true;aiMsg.textContent='✨ AI Vision अस्पष्ट व हस्तलिखित पाने वाचत आहे...';
+try{
+const res=await proMod.runAiVisionDeepRead(file,kind,data.tags);
+let filled=0;
+for(const [k,val] of Object.entries(res.fields)){
+let inp=editors.get(k);
+if(!inp){
+const cell=el("label",(FIELD_LABELS[k]||k)+" · ✨ AI",result);
+inp=el("input","",cell);inp.maxLength=150;editors.set(k,inp);
+}
+if(!inp.value||overwrite.checked){inp.value=val;inp.readOnly=false;inp.style.borderColor="#16a34a";filled++;}
+}
+aiMsg.textContent='✅ AI Deep Read पूर्ण ('+filled+' तपशील भरले): '+res.summaryNote;
+}catch(e){aiMsg.textContent='⚠️ '+(e?.message||'AI स्कॅन अयशस्वी');}
+finally{aiBtn.disabled=false;}
+});
+button(proBar,'🔑 AI Key',()=>{
+const k=proMod.promptSetGeminiKey();
+aiMsg.textContent=k?'✅ Gemini AI Key सेव्ह झाली!':'ℹ️ Gemini AI Key काढून टाकली.';
+});
+button(proBar,'🧼 स्पष्ट प्रत (Clean PNG)',async()=>{
+aiMsg.textContent='🧼 पान स्वच्छ करून डाउनलोड होत आहे...';
+try{await proMod.downloadCleanEnhancedPage(file,kind,1);aiMsg.textContent='✅ स्पष्ट केलेली प्रत (PNG) डाउनलोड झाली!';}
+catch(e){aiMsg.textContent='⚠️ '+(e?.message||'डाउनलोड अयशस्वी');}
+});
+}
+
 el('h4','ऑटो-फिल तपशील (Auto-filled details)',result);
 if(data.conflicts.length)el("p","विसंगत मूल्ये वगळली · "+data.conflicts.join(", "),result);
 const editors=new Map();
