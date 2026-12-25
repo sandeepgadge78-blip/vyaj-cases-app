@@ -1,4 +1,22 @@
 export async function processPixels(data, opts) {
+    if (typeof document !== "undefined" && typeof Worker !== "undefined" && data.length > 200000) {
+        let worker;
+        let timeout;
+        try {
+            worker = new Worker(new URL("./pixels-worker.js", import.meta.url), { type: "module" });
+            return await new Promise((resolve, reject) => {
+                timeout = setTimeout(() => reject(Error("Image worker timed out")), 30000);
+                worker.onmessage = e => resolve(e.data);
+                worker.onerror = reject;
+                worker.postMessage({ data, opts });
+            });
+        }
+        catch { }
+        finally {
+            clearTimeout(timeout);
+            worker?.terminate();
+        }
+    }
     const len = data.length;
     const w = opts?.width || 0;
     const h = opts?.height || 0;

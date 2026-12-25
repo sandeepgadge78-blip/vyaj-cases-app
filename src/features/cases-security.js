@@ -1,3 +1,4 @@
+import { clearGeminiSession } from "../core/pdf-ai-pro.js";
 import { auth, getUserPaths } from "../core/firebase.js";
 import { getState, setState } from "../core/store.js";
 import { esc, fmtDateShort, showToast, openModal, closeModal, openConfirmDialog } from "../ui/dom-utils.js";
@@ -84,6 +85,8 @@ export function markSessionUnlocked() {
     resetAutoLockTimer();
 }
 export function lockSessionNow() {
+    clearGeminiSession();
+    document.querySelectorAll("dialog[open]").forEach(d => d.close());
     try {
         sessionStorage.removeItem(SESSION_UNLOCK_KEY);
     }
@@ -303,11 +306,14 @@ export function loadLocalProfile() {
 }
 export async function syncProfileFromCloud() {
     const local = loadLocalProfile();
-    const uid = getState().user?.uid;
+    const owner = getState().user;
+    const uid = owner?.uid;
     if (!uid)
         return local;
     try {
         const snap = await getUserPaths(uid).root.collection("meta").doc("profile").get();
+        if (owner !== getState().user)
+            return local;
         if (snap.exists) {
             const d = snap.data() || {};
             const merged = {
@@ -323,6 +329,8 @@ export async function syncProfileFromCloud() {
         }
     }
     catch { }
+    if (owner !== getState().user)
+        return local;
     setState({ profile: { bizName: local.bizName, name: local.ownerName } });
     return local;
 }

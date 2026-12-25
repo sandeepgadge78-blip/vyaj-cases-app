@@ -910,6 +910,8 @@ function applyFields(next, fields, borrowers, sha, overwrite = false) {
     return next;
 }
 export function reviewedCase(c, fields, record, apply, borrowers, overwrite = false) {
+    if (apply && record.verified !== true)
+        throw Error("Confirm extracted fields before applying");
     validateReviewedFields(c, fields);
     if (c.caseFiles?.some(x => x.sha256 === record.sha256))
         throw Error('Already filed');
@@ -917,6 +919,8 @@ export function reviewedCase(c, fields, record, apply, borrowers, overwrite = fa
     return apply ? applyFields(next, fields, borrowers, record.sha256, overwrite) : next;
 }
 export function refillFromExistingFile(c, fields, record, apply, borrowers, overwrite = false) {
+    if (apply && record.verified !== true)
+        throw Error("Confirm extracted fields before applying");
     validateReviewedFields(c, fields);
     const files = [...(c.caseFiles || [])];
     const idx = files.findIndex(x => x.sha256 === record.sha256);
