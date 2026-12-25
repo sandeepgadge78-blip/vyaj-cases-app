@@ -1,4 +1,4 @@
-// Vyaj Cases Pro v2.0 - Main Controller with Side Drawer Menu, Home Hub, Security Lock, Vault & Advanced Legal Suite
+// Vyaj Cases Pro v2.1 - Main Controller with Side Drawer Quick Controls, Theme Switcher, Recycle Bin & Legal Suite
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
@@ -9,7 +9,33 @@ import { computeCaseAlerts } from "./features/cases-suite.js";
 import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
+const APP_VERSION = "v2.0.5";
+const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
+
+function getSavedTheme(): "dark" | "light" {
+  try {
+    return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function applyTheme(mode: "dark" | "light"): void {
+  const isLight = mode === "light";
+  document.body.classList.toggle("light-mode", isLight);
+  document.body.classList.toggle("theme-pro-light", isLight);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute("content", isLight ? "#fbfaf7" : "#090a0d");
+  try { localStorage.setItem(THEME_KEY, mode); } catch {}
+}
+
+function toggleTheme(): "dark" | "light" {
+  const next = getSavedTheme() === "light" ? "dark" : "light";
+  applyTheme(next);
+  showToast(next === "light" ? "☀️ Daylight Light Mode चालू" : "🌙 Dark Mode चालू", "ok");
+  return next;
+}
 
 function setAuthMsg(msg: string) {
   const el = $("authMsg");
@@ -29,7 +55,7 @@ function money(n: number): string {
   return formatPaiseInr(toPaise(n));
 }
 
-// ===== Side Drawer Menu (vyaj-aap style with live search) =====
+// ===== Side Drawer Menu (Quick Controls + Theme Switcher + Live Badges + Search) =====
 interface DrawerItem {
   id: string;
   section: string;
@@ -37,22 +63,26 @@ interface DrawerItem {
   label: string;
   sub: string;
   keywords: string;
+  badgeHtml?: string;
   action: () => void | Promise<void>;
 }
 
 function getDrawerItems(): DrawerItem[] {
+  const alertCount = computeCaseAlerts(cachedCases).length;
+  const backupDue = isWeeklyBackupDue();
   return [
     { id: "cases", section: "मुख्य कामकाज", icon: "⚖️", label: "कोर्ट केसेस (Court Cases OS)", sub: "सर्व केसेस, PDFs, Smart PDF, Pro टूल्स", keywords: "cases court os pdf", action: () => void openCasesWorkspace() },
     { id: "cause", section: "मुख्य कामकाज", icon: "📋", label: "Today Board & Daily Cause List", sub: "कोर्ट / वकिलांनुसार सुनावणी यादी + A4 Print", keywords: "cause list today board tomorrow hearing", action: async () => (await import("./features/cases-suite.js")).openCauseListProModal(cachedCases) },
     { id: "books", section: "मुख्य कामकाज", icon: "📚", label: "वैधानिक वह्या (Statutory Books)", sub: "Form 8, 9, 10, 13 व बॅलन्स शीट", keywords: "books statutory form 8 9 10 13", action: async () => (await import("./features/books.js")).openStatutoryBooksWorkspace(cachedCases, "balance") },
-    { id: "alerts", section: "मुख्य कामकाज", icon: "🔔", label: "स्मार्ट सुनावणी व मुदत अलर्ट", sub: "उद्याच्या सुनावण्या, NI 138, Darkhast + .ics", keywords: "alert bell reminder ni138 darkhast calendar", action: async () => (await import("./features/cases-suite.js")).openSmartAlertsModal(cachedCases) },
+    { id: "alerts", section: "मुख्य कामकाज", icon: "🔔", label: "स्मार्ट सुनावणी व मुदत अलर्ट", sub: "उद्याच्या सुनावण्या, NI 138, Darkhast + .ics", keywords: "alert bell reminder ni138 darkhast calendar", badgeHtml: alertCount > 0 ? `<span class="badge pending">${alertCount}</span>` : "", action: async () => (await import("./features/cases-suite.js")).openSmartAlertsModal(cachedCases) },
 
     { id: "dir", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "👨‍⚖️", label: "वकील व न्यायाधीश डिरेक्टरी", sub: "केस संख्या, वकील फी, थेट Call/WhatsApp", keywords: "advocate lawyer judge directory fee", action: async () => (await import("./features/cases-suite.js")).openAdvocateDirectoryModal(cachedCases) },
     { id: "timeline", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "🕒", label: "केस टाईमलाईन व संपूर्ण इतिहास", sub: "दाखल ते आजपर्यंतचा तारीखवार इतिहास", keywords: "timeline history hearing print whatsapp", action: async () => (await import("./features/cases-suite.js")).openCaseTimelineModal(cachedCases) },
     { id: "analytics", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "📊", label: "पोर्टफोलिओ व खर्च Analytics", sub: "दावा, वसुली, वकील/बेलिफ खर्च सारांश", keywords: "analytics portfolio claim recovery expense", action: async () => (await import("./features/cases-suite.js")).openPortfolioAnalyticsModal(cachedCases) },
     { id: "bareacts", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "📖", label: "ऑफलाइन कायदेशीर संदर्भ (Bare Acts)", sub: "NI 138, Order 37, Sec 60, सावकारी कायदा", keywords: "bare acts law 138 order 37 limitation sec 60", action: async () => (await import("./features/cases-suite.js")).openLegalReadyReckonerModal() },
 
-    { id: "vault", section: "बॅकअप व सुरक्षा", icon: "🗄️", label: "Encrypted Backup Vault", sub: "AES-256 Backup, Restore व Verify Drill", keywords: "backup vault restore export import encrypt", action: async () => (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData()) },
+    { id: "vault", section: "बॅकअप व सुरक्षा", icon: "🗄️", label: "Encrypted Backup Vault Pro", sub: "AES-256 Backup, 3-Mode Restore, CSV/JSON", keywords: "backup vault restore export import encrypt csv json", badgeHtml: backupDue ? `<span class="badge partial">बाकी</span>` : "", action: async () => (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData()) },
+    { id: "trash", section: "बॅकअप व सुरक्षा", icon: "🗑️", label: "Recycle Bin (हटवलेल्या केसेस)", sub: "३० दिवसांत हटवलेल्या केसेस परत आणा", keywords: "trash recycle bin delete restore recover", action: async () => (await import("./features/cases-vault.js")).openRecycleBinModal(() => { void refreshHomeData(); void openCasesWorkspace(); }) },
     { id: "security", section: "बॅकअप व सुरक्षा", icon: "🔐", label: "App Lock (PIN / Biometric) व प्रोफाईल", sub: "PIN, Fingerprint, Auto-Lock, फर्म माहिती", keywords: "pin lock biometric fingerprint profile settings", action: async () => (await import("./features/cases-security.js")).openProfileAndSecurityModal() },
     { id: "audit", section: "बॅकअप व सुरक्षा", icon: "🧾", label: "Audit Log नोंदवही", sub: "प्रत्येक केस बदलाची सुरक्षित नोंद", keywords: "audit log history security", action: async () => (await import("./features/cases-security.js")).openAuditLogModal() },
     { id: "guardian", section: "बॅकअप व सुरक्षा", icon: "🛡️", label: "System Guardian & Auto-Repair", sub: "Crash Monitor व Cache रिपेअर", keywords: "guardian crash error repair cache", action: async () => (await import("./features/cases-security.js")).openSystemGuardianModal() },
@@ -73,6 +103,8 @@ function openSideDrawer() {
   const user = getState().user;
   const biz = getState().profile?.bizName || "Vyaj Cases Pro";
   const items = getDrawerItems();
+  const isLight = getSavedTheme() === "light";
+  const isPrivate = Boolean(getState().ui.hideAmounts);
 
   const renderList = (q = "") => {
     const needle = q.trim().toLowerCase();
@@ -93,21 +125,34 @@ function openSideDrawer() {
               <div style="font-weight:600;font-size:0.86rem;">${esc(it.label)}</div>
               <div class="muted" style="font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(it.sub)}</div>
             </span>
+            ${it.badgeHtml || ""}
           </button>`).join("")}
       </div>`).join("");
   };
 
   drawer.innerHTML = `
-    <div style="padding:14px;height:100%;display:flex;flex-direction:column;">
+    <div style="padding:12px;height:100%;display:flex;flex-direction:column;">
       <div class="row-between" style="margin-bottom:10px;">
-        <div>
-          <div style="font-weight:700;font-size:1rem;">${esc(biz)}</div>
-          <div class="muted" style="font-size:0.75rem;">${esc(user?.email || "")}</div>
+        <div style="min-width:0;">
+          <div style="font-weight:700;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(biz)}</div>
+          <div class="muted" style="font-size:0.74rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(user?.email || "")}</div>
         </div>
         <button type="button" id="drwCloseBtn" class="sm">✕</button>
       </div>
-      <input id="drwSearchInp" placeholder="🔍 मेन्यू शोधा (उदा. Backup, PIN, Cause...)" style="width:100%;margin-bottom:10px;" />
+
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:10px;">
+        <button type="button" id="drwQuickPrivacy" class="sm ${isPrivate ? "warn" : ""}" title="रकमा लपवा/दाखवा">${isPrivate ? "🙈 लपवले" : "👁️ Privacy"}</button>
+        <button type="button" id="drwQuickTheme" class="sm" title="Light / Dark थीम">${isLight ? "🌙 Dark" : "☀️ Light"}</button>
+        <button type="button" id="drwQuickLock" class="sm" title="App Lock करा">🔒 Lock</button>
+      </div>
+
+      <input id="drwSearchInp" placeholder="🔍 मेन्यू शोधा (उदा. Backup, Trash, PIN...)" style="width:100%;margin-bottom:10px;" />
       <div id="drwListWrap" style="flex:1;overflow:auto;">${renderList()}</div>
+
+      <div class="row-between" style="padding-top:8px;margin-top:6px;border-top:1px solid var(--border);font-size:0.72rem;">
+        <span class="muted">${APP_VERSION} • ${navigator.onLine ? "Online" : "Offline"}</span>
+        <button type="button" id="drwUpdateBtn" class="xs">🔄 अपडेट तपासा</button>
+      </div>
     </div>
   `;
 
@@ -122,6 +167,45 @@ function openSideDrawer() {
     });
   };
   bindClicks();
+
+  drawer.querySelector("#drwQuickPrivacy")?.addEventListener("click", () => {
+    const next = !getState().ui.hideAmounts;
+    setState({ ui: { hideAmounts: next } });
+    renderHomeDashboard();
+    showToast(next ? "🙈 Privacy Mode चालू (रकमा लपवल्या)" : "👁️ Privacy Mode बंद", "ok");
+    openSideDrawer();
+  });
+
+  drawer.querySelector("#drwQuickTheme")?.addEventListener("click", () => {
+    toggleTheme();
+    openSideDrawer();
+  });
+
+  drawer.querySelector("#drwQuickLock")?.addEventListener("click", async () => {
+    closeSideDrawer();
+    if (isPinEnabled()) {
+      lockSessionNow();
+    } else {
+      (await import("./features/cases-security.js")).openProfileAndSecurityModal();
+    }
+  });
+
+  drawer.querySelector("#drwUpdateBtn")?.addEventListener("click", async () => {
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          showToast("✅ अपडेट तपासणी पूर्ण! नवीन व्हर्जन असल्यास रीलोड होत आहे...", "ok");
+          if (reg.waiting) window.location.reload();
+          return;
+        }
+      }
+      window.location.reload();
+    } catch {
+      showToast("अपडेट तपासताना त्रुटी आली.", "err");
+    }
+  });
 
   drawer.querySelector("#drwCloseBtn")?.addEventListener("click", closeSideDrawer);
   drawer.querySelector("#drwSearchInp")?.addEventListener("input", (ev) => {
@@ -220,6 +304,7 @@ function renderHomeDashboard() {
   $("qaVault")?.addEventListener("click", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); });
   $("qaLegalRef")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); mod.openLegalReadyReckonerModal(); });
 }
+
 async function refreshHomeData() {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -315,6 +400,7 @@ function wireEvents() {
 }
 
 async function boot() {
+  applyTheme(getSavedTheme());
   initSecurityWatcher();
   await initOfflinePersistence();
   wireEvents();

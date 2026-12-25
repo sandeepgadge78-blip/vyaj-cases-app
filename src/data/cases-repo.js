@@ -1,6 +1,6 @@
 import { getState, assertNotDemoSandbox } from "../core/store.js";
 import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image.js";
-import { db } from "../core/firebase.js";
+import { db, getUserPaths } from "../core/firebase.js";
 import { getIstTodayIso, toPaise } from "../core/ledger-v16.js";
 import { sha256HexFast } from "../core/wasm-engine.js";
 export const CASE_TYPE_LABELS = {
@@ -223,8 +223,30 @@ export async function deleteCourtCase(uid, item) {
         if (!snap.exists)
             return;
         checkRevision(snap, item);
-        for (const page of pages.docs)
+        const savedDocs = [];
+        let docsTruncated = false;
+        let approxBytes = JSON.stringify(snap.data() || {}).length;
+        for (const page of pages.docs) {
+            const pd = page.data();
+            const sz = JSON.stringify(pd || {}).length;
+            if (approxBytes + sz < 820000) {
+                savedDocs.push({ id: page.id, data: pd });
+                approxBytes += sz;
+            }
+            else {
+                docsTruncated = true;
+            }
             tx.delete(page.ref);
+        }
+        const trashRef = getUserPaths(uid).root.collection("meta").doc("trash_" + ref.id);
+        tx.set(trashRef, {
+            kind: "trash_case",
+            deletedAt: new Date().toISOString(),
+            expiresAt: Date.now() + 30 * 86400000,
+            caseData: { ...(snap.data() || {}), id: ref.id },
+            docs: savedDocs,
+            docsTruncated
+        });
         tx.delete(ref);
         writeAtomicAuditLog(tx, uid, "CASE_DELETED", ref.id);
     });
