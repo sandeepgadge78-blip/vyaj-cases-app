@@ -51,6 +51,24 @@ export interface CaseLedgerEntry {
   note: string;
 }
 
+export interface SalaryReceiptEntry {
+  id: string;
+  month: string;
+  amount: number;
+  status: "court_deposited" | "withdrawn";
+  depositedAt?: string;
+  withdrawnAt?: string;
+  refNo?: string;
+  note?: string;
+}
+export interface FullSettlementRecord {
+  amount: number;
+  waiverAmount?: number;
+  date: string;
+  mode: string;
+  refNo?: string;
+  note?: string;
+}
 export interface CourtCase {
   parentCaseId?: string;
   duplicateOf?: string;
@@ -108,6 +126,12 @@ export interface CourtCase {
   legalMeta?: CourtCaseLegalMeta;
   sourceFileName?: string;
   createdAt: string;
+  userClosed?: boolean;
+  userClosedAt?: string;
+  userCloseReason?: string;
+  monthlySalaryAmount?: number;
+  salaryReceipts?: SalaryReceiptEntry[];
+  fullSettlement?: FullSettlementRecord;
   updatedAt: string;
 }
 
