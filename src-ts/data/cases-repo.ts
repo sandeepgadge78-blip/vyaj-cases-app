@@ -1308,17 +1308,62 @@ export async function setDuplicateLink(uid:string, primary:CourtCase, copy:Court
   });
 }
 
+const VALID_ECOURT_STATES = new Set(["AN","AP","AR","AS","BR","CG","CH","DD","DL","DN","GA","GJ","HP","HR","JH","JK","KA","KL","LA","LD","MH","ML","MN","MP","MZ","NL","OD","OR","PB","PY","RJ","SK","TG","TN","TR","TS","UK","UP","UT","WB"]);
+export function isRealEcourtsCnr(raw?: string): boolean {
+  const c = String(raw || "").trim().toUpperCase();
+  return /^[A-Z]{2}[A-Z0-9]{2}\d{12}$/.test(c) && VALID_ECOURT_STATES.has(c.slice(0, 2));
+}
+
+export async function copyCaseDocBlobs(uid: string, fromCaseId: string, toCaseId: string): Promise<number> {
+  if (!fromCaseId || !toCaseId || fromCaseId === toCaseId) return 0;
+  const fromRef = caseCollection(uid).doc(segment(fromCaseId)).collection("docs");
+  const toRef = caseCollection(uid).doc(segment(toCaseId)).collection("docs");
+  const snap = await fromRef.get({ source: "server" });
+  let copied = 0;
+  for (const d of snap.docs) {
+    const data = d.data();
+    if (data && data.dataUrl) {
+      await toRef.doc(segment(d.id)).set({ ...data, updatedAt: new Date().toISOString() });
+      copied++;
+    }
+  }
+  return copied;
+}
+
 export function pickMasterAndSecondaryCase(a: CourtCase, b: CourtCase): [CourtCase, CourtCase] {
   const pa = totalDocPagesCount(a);
   const pb = totalDocPagesCount(b);
   if (pa !== pb) return pa > pb ? [a, b] : [b, a];
+  const ra = isRealEcourtsCnr(a.cnr);
+  const rb = isRealEcourtsCnr(b.cnr);
+  if (ra !== rb) return ra ? [a, b] : [b, a];
   if (Boolean(a.cnr) !== Boolean(b.cnr)) return a.cnr ? [a, b] : [b, a];
   return (a.createdAt || "") <= (b.createdAt || "") ? [a, b] : [b, a];
 }
 
-export function mergeCourtCasePair(master: CourtCase, sec: CourtCase): CourtCase {
-  if (master.cnr && sec.cnr && master.cnr.toUpperCase() !== sec.cnr.toUpperCase()) throw new Error("CNR conflict");
-  if (sec.caseFiles?.length && master.id !== sec.id) throw new Error("दुसऱ्या केसमध्येही PDF फाईल्स आहेत; आधी त्या तपासा.");
+export function mergeCourtCasePair(master: CourtCase, sec: CourtCase, opts?: { allowManual?: boolean }): CourtCase {
+  const allowManual = Boolean(opts?.allowManual);
+  const mCnr = String(master.cnr || "").trim().toUpperCase();
+  const sCnr = String(sec.cnr || "").trim().toUpperCase();
+  const mReal = isRealEcourtsCnr(mCnr);
+  const sReal = isRealEcourtsCnr(sCnr);
+  if (!allowManual && mCnr && sCnr && mCnr !== sCnr && mReal && sReal) throw new Error("CNR conflict");
+  if (!allowManual && sec.caseFiles?.length && master.id !== sec.id) throw new Error("दुसऱ्या केसमध्येही PDF फाईल्स आहेत; आधी त्या तपासा.");
+  const resolvedCnr = mReal ? mCnr : (sReal ? sCnr : (mCnr || sCnr || ""));
+  const cfKey = (f: NonNullable<CourtCase["caseFiles"]>[number]) => f.sha256 || `${f.fileName}|${f.uploadedAt}`;
+  const cfSeen = new Set((master.caseFiles || []).map(cfKey));
+  const mergedCaseFiles = [...(master.caseFiles || [])];
+  for (const f of sec.caseFiles || []) { const k = cfKey(f); if (!cfSeen.has(k)) { cfSeen.add(k); mergedCaseFiles.push(f); } }
+  const cdKey = (d: CourtCaseDoc) => `${d.slot}|${d.label || ""}|${d.exhibitTag || ""}|${d.pageNumber || ""}`;
+  const cdSeen = new Set((master.courtDocs || []).map(cdKey));
+  const mergedCourtDocs = [...(master.courtDocs || [])];
+  for (const d of sec.courtDocs || []) { const k = cdKey(d); if (!cdSeen.has(k)) { cdSeen.add(k); mergedCourtDocs.push(d); } }
+  const srSeen = new Set((master.salaryReceipts || []).map((r) => `${r.month}|${r.amount}|${r.status}`));
+  const mergedSalaryReceipts = [...(master.salaryReceipts || [])];
+  for (const r of sec.salaryReceipts || []) {
+    const k = `${r.month}|${r.amount}|${r.status}`;
+    if (!srSeen.has(k)) { srSeen.add(k); mergedSalaryReceipts.push(r); }
+  }
   const pickDate = (d1?: string, d2?: string) => {
     if (d1 && !d1.endsWith("-01-01")) return d1;
     if (d2 && !d2.endsWith("-01-01")) return d2;
@@ -1351,7 +1396,7 @@ export function mergeCourtCasePair(master: CourtCase, sec: CourtCase): CourtCase
     borrowerName: (/[{}\[\]~|]/.test(master.borrowerName) && !/[{}\[\]~|]/.test(sec.borrowerName)) ? sec.borrowerName : (!/[{}\[\]~|]/.test(master.borrowerName) && /[{}\[\]~|]/.test(sec.borrowerName)) ? master.borrowerName : (master.borrowerName.length >= sec.borrowerName.length ? master.borrowerName : sec.borrowerName),
     mobile: master.mobile || sec.mobile || "",
     caseType: mergedType,
-    cnr: master.cnr || sec.cnr || "",
+    cnr: resolvedCnr,
     caseNo: isCompleteCaseNo(master.caseNo) ? master.caseNo : (isCompleteCaseNo(sec.caseNo) ? sec.caseNo : (master.caseNo || sec.caseNo || "")),
     courtName: master.courtName || sec.courtName || "",
     judgeName: master.judgeName || sec.judgeName || "",
@@ -1373,7 +1418,12 @@ export function mergeCourtCasePair(master: CourtCase, sec: CourtCase): CourtCase
     notes: mergedNotes,
     hearings: Array.from(hMap.values()),
     ledgerEntries: mergedLedger,
-    courtDocs: [...(master.courtDocs || [])],
+    caseFiles: mergedCaseFiles,
+    courtDocs: mergedCourtDocs,
+    salaryReceipts: mergedSalaryReceipts,
+    monthlySalaryAmount: Math.max(Number(master.monthlySalaryAmount || 0), Number(sec.monthlySalaryAmount || 0)),
+    ...(master.fullSettlement || sec.fullSettlement ? { fullSettlement: master.fullSettlement || sec.fullSettlement } : {}),
+    userClosed: Boolean(master.userClosed && sec.userClosed),
     legalMeta: { ...(sec.legalMeta || {}), ...(master.legalMeta || {}), isDraft: false },
     updatedAt: new Date().toISOString()
   };

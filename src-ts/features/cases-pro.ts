@@ -1,6 +1,8 @@
 import { addMonthsIstClamped, formatPaiseInr, getIstTodayIso, paiseToRupees, toPaise } from "../core/ledger-v16.js";
 import {
-  type CourtCase, type CourtCaseLegalMeta, saveCourtCase, deleteCourtCase, pickMasterAndSecondaryCase, mergeCourtCasePair, findDuplicateActiveCaseGroups,
+  type CourtCase, type CourtCaseLegalMeta, saveCourtCase, deleteCourtCase, pickMasterAndSecondaryCase, mergeCourtCasePair,
+  copyCaseDocBlobs,
+  isRealEcourtsCnr, findDuplicateActiveCaseGroups,
   saveCourtCaseDocBlob, loadCourtCaseDocBlob, diffDaysFromToday,
   getCaseFees, getEffectivePrincipal, getCaseRecoveryAmt, getMissingCaseFields, isCaseClosedOrWithdrawn
 } from "../data/cases-repo.js";
@@ -346,11 +348,17 @@ ${lokAdalatList.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.borrowerName)}</
           if (g && g.length >= 2) { closeModal("casesProHubModal"); openSmartMergeModal(uid, g, onDone); }
         }));
         card.querySelector("#cpMGo")?.addEventListener("click", () => {
-          const id1 = (card.querySelector("#cpM1") as HTMLSelectElement | null)?.value || "";
-          const id2 = (card.querySelector("#cpM2") as HTMLSelectElement | null)?.value || "";
-          if (!id1 || !id2 || id1 === id2) { showToast("कृपया दोन वेगळ्या केसेस निवडा", "err"); return; }
-          const c1 = cases.find((x) => x.id === id1), c2 = cases.find((x) => x.id === id2);
-          if (c1 && c2) { closeModal("casesProHubModal"); openSmartMergeModal(uid, [c1, c2], onDone); }
+          try {
+            const id1 = (card.querySelector("#cpM1") as HTMLSelectElement | null)?.value || "";
+            const id2 = (card.querySelector("#cpM2") as HTMLSelectElement | null)?.value || "";
+            if (!id1 || !id2 || id1 === id2) { showToast("कृपया दोन वेगळ्या केसेस निवडा", "err"); return; }
+            const c1 = cases.find((x) => x.id === id1), c2 = cases.find((x) => x.id === id2);
+            if (!c1 || !c2) { showToast("निवडलेली केस सापडली नाही", "err"); return; }
+            closeModal("casesProHubModal");
+            openSmartMergeModal(uid, [c1, c2], onDone, true);
+          } catch (e) {
+            showToast(e instanceof Error ? e.message : "मर्ज उघडताना त्रुटी", "err");
+          }
         });
       }
     });
@@ -358,28 +366,34 @@ ${lokAdalatList.map((c, i) => `<tr><td>${i + 1}</td><td>${esc(c.borrowerName)}</
   render();
 }
 
-export function openSmartMergeModal(uid: string, grp: CourtCase[], onDone: () => Promise<void>): void {
+export function openSmartMergeModal(uid: string, grp: CourtCase[], onDone: () => Promise<void>, allowManual = false): void {
   if (grp.length < 2) return;
   const [master, sec] = pickMasterAndSecondaryCase(grp[0], grp[1]);
   let preview: CourtCase | null = null;
   let blockReason = "";
-  try { preview = mergeCourtCasePair(master, sec); }
+  try { preview = mergeCourtCasePair(master, sec, { allowManual: true }); }
   catch (e) { blockReason = e instanceof Error ? e.message : "मर्ज शक्य नाही"; }
   const pagesM = (master.caseFiles || []).reduce((s: number, f) => s + (f.tags?.length || 1), 0);
   const pagesS = (sec.caseFiles || []).reduce((s: number, f) => s + (f.tags?.length || 1), 0);
+  const totalPages = pagesM + pagesS;
+  const cnrNote = (master.cnr && sec.cnr && master.cnr.toUpperCase() !== sec.cnr.toUpperCase())
+    ? `<div class="muted" style="font-size:.7rem;margin-top:4px;color:#fbbf24">ℹ️ CNR निवड: <b>${esc(preview?.cnr || "-")}</b> ${isRealEcourtsCnr(preview?.cnr) ? "(वैध eCourts CNR)" : "(मुख्य केसचा CNR)"}</div>`
+    : "";
   openModal("dupMergeModal", `
-    <div class="row-between" style="margin-bottom:8px"><strong>🔗 स्मार्ट डुप्लिकेट मर्ज (एकत्र करा)</strong><button type="button" class="xs" id="dmX">✕</button></div>
+    <div class="row-between" style="margin-bottom:8px"><strong>🔗 स्मार्ट डुप्लिकेट मर्ज (${allowManual ? "Manual" : "Auto"})</strong><button type="button" class="xs" id="dmX">✕</button></div>
     <div class="meta-box" style="font-size:.74rem;margin-bottom:8px">
       <div><b>१) ${esc(master.borrowerName)}</b> • ${esc(master.caseNo || master.cnr || "-")} • दावा ${fmtInr(master.claimAmount || 0)} • PDF: ${pagesM} पाने</div>
       <div style="margin-top:4px"><b>२) ${esc(sec.borrowerName)}</b> • ${esc(sec.caseNo || sec.cnr || "-")} • दावा ${fmtInr(sec.claimAmount || 0)} • PDF: ${pagesS} पाने</div>
+      ${cnrNote}
     </div>
     ${blockReason ? `<div class="meta-box" style="border-left:3px solid var(--err);font-size:.76rem">${esc(blockReason)}</div>` : `
     <div class="meta-box" style="border-left:3px solid var(--ok);font-size:.75rem;margin-bottom:10px">
       <div style="font-weight:700;color:#4ade80;margin-bottom:4px">✅ मर्ज केल्यानंतरची एकत्रित केस:</div>
       <div>• नाव: <b>${esc(preview!.borrowerName)}</b></div>
-      <div>• केस क्र.: <b>${esc(preview!.caseNo || preview!.cnr || "-")}</b> • स्टेज: <b>${esc(preview!.stage || "-")}</b></div>
-      <div>• पुढील तारीख: <b>${esc(preview!.nextHearingDate || "-")}</b> • दावा: <b>${fmtInr(preview!.claimAmount || 0)}</b> • कोर्ट फी: <b>${fmtInr(preview!.courtFeePaid || 0)}</b></div>
-      <div>• PDF फाईल्स सुरक्षित राहतील (${pagesM} पाने) आणि डुप्लिकेट नोंद हटवली जाईल.</div>
+      <div>• केस क्र.: <b>${esc(preview!.caseNo || "-")}</b> • CNR: <b>${esc(preview!.cnr || "-")}</b></div>
+      <div>• स्टेज: <b>${esc(preview!.stage || "-")}</b> • पुढील तारीख: <b>${esc(preview!.nextHearingDate || "-")}</b></div>
+      <div>• दावा: <b>${fmtInr(preview!.claimAmount || 0)}</b> • कोर्ट फी: <b>${fmtInr(preview!.courtFeePaid || 0)}</b></div>
+      <div>• सर्व PDF फाईल्स सुरक्षित राहतील (${totalPages} पाने) व डुप्लिकेट नोंद हटवली जाईल.</div>
     </div>
     <button type="button" class="success" id="dmGo" style="width:100%">🔗 दोन्ही एकत्र करा (Merge Now)</button>`}
   `, {
@@ -390,12 +404,19 @@ export function openSmartMergeModal(uid: string, grp: CourtCase[], onDone: () =>
         if (!preview || goBtn.disabled) return;
         goBtn.disabled = true; goBtn.textContent = "⏳ मर्ज होत आहे...";
         try {
-          const transferCnr = Boolean(sec.cnr && !master.cnr && preview.cnr);
+          if (sec.caseFiles?.length) {
+            goBtn.textContent = "⏳ PDF फाईल्स एकत्र होत आहेत...";
+            await copyCaseDocBlobs(uid, sec.id, master.id);
+          }
+          const pCnr = String(preview.cnr || "").trim().toUpperCase();
+          const mCnr = String(master.cnr || "").trim().toUpperCase();
+          const sCnr = String(sec.cnr || "").trim().toUpperCase();
+          const transferCnr = Boolean(pCnr && sCnr && pCnr === sCnr && mCnr !== pCnr);
           const firstSave = await saveCourtCase(uid, transferCnr ? { ...preview, cnr: "" } : preview);
           await deleteCourtCase(uid, sec);
           if (transferCnr) await saveCourtCase(uid, { ...firstSave, cnr: preview.cnr });
           closeModal("dupMergeModal");
-          showToast("दोन्ही डुप्लिकेट केसेस सुरक्षितपणे एकत्र केल्या!", "ok");
+          showToast("✅ दोन्ही डुप्लिकेट केसेस सुरक्षितपणे एकत्र केल्या!", "ok");
           await onDone();
         } catch (e) {
           goBtn.disabled = false; goBtn.textContent = "🔗 दोन्ही एकत्र करा (Merge Now)";
