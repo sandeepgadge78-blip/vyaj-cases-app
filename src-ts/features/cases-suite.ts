@@ -1,10 +1,12 @@
-// Vyaj Cases Pro v2.0 - Smart Alerts, Daily Cause List, Advocate/Judge Directory, Case Timeline, Offline Bare Acts & Portfolio Analytics
+// Vyaj Cases Pro v2.2 - Smart Alerts (+ Browser Notification), Monthly Calendar Grid, Bulk Adjournment, Voice Notes, Cause List, Directory, Timeline, Bare Acts & Analytics
 import { getState } from "../core/store.js";
 import { getIstTodayIso, formatPaiseInr, toPaise } from "../core/ledger-v16.js";
 import {
   type CourtCase,
   CASE_TYPE_LABELS,
+  CASE_STAGES,
   listCourtCases,
+  saveCourtCase,
   diffDaysFromToday,
   computeNi138Deadlines,
   computeDarkhastAlert,
@@ -30,6 +32,28 @@ function addDaysIso(baseIso: string, days: number): string {
   const dt = new Date(`${baseIso}T00:00:00Z`);
   dt.setUTCDate(dt.getUTCDate() + days);
   return dt.toISOString().slice(0, 10);
+}
+
+const NOTIF_LAST_KEY = "vcp_daily_notif_iso_";
+
+export function maybeNotifyDailyHearings(cases: CourtCase[]): void {
+  try {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    const uid = getState().user?.uid || "anon";
+    const todayIso = getIstTodayIso(0);
+    if (localStorage.getItem(`${NOTIF_LAST_KEY}${uid}`) === todayIso) return;
+    const todayList = cases.filter((c) => !isCaseClosedOrWithdrawn(c) && diffDaysFromToday(c.nextHearingDate || "") === 0);
+    const tomList = cases.filter((c) => !isCaseClosedOrWithdrawn(c) && diffDaysFromToday(c.nextHearingDate || "") === 1);
+    if (!todayList.length && !tomList.length) return;
+    const parts: string[] = [];
+    if (todayList.length) parts.push(`आज ${todayList.length} सुनावण्या`);
+    if (tomList.length) parts.push(`उद्या ${tomList.length} सुनावण्या`);
+    new Notification("⚖️ Vyaj Cases Pro — सुनावणी अलर्ट", {
+      body: `${parts.join(" • ")}. तपशीलासाठी अ‍ॅप उघडा.`,
+      icon: "./icon-192.png?v=2.0.3"
+    });
+    localStorage.setItem(`${NOTIF_LAST_KEY}${uid}`, todayIso);
+  } catch {}
 }
 
 export interface AlertItem {
@@ -112,12 +136,64 @@ function downloadHearingsIcs(cases: CourtCase[]): void {
   showToast(`📅 ${active.length} सुनावण्या .ics कॅलेंडर फाइलमध्ये सेव्ह झाल्या!`, "ok");
 }
 
-// ===== 1. Smart Hearing & Deadline Bell =====
+function bindVoiceDictation(btn: HTMLButtonElement | null, target: HTMLTextAreaElement | HTMLInputElement | null, langSel: HTMLSelectElement | null, statusEl?: HTMLElement | null): () => void {
+  const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  let rec: any = null;
+  let active = false;
+  const stop = () => {
+    active = false;
+    try { rec?.stop(); } catch {}
+    rec = null;
+    if (btn) { btn.textContent = "🎙️ बोला (Voice)"; btn.classList.remove("danger"); }
+    if (statusEl) statusEl.textContent = "";
+  };
+  if (!btn || !target) return stop;
+  if (!SR) {
+    btn.addEventListener("click", () => showToast("या ब्राउझरमध्ये Voice-to-Text उपलब्ध नाही (Chrome / Samsung Browser वापरा).", "err"));
+    return stop;
+  }
+  btn.addEventListener("click", () => {
+    if (active) { stop(); return; }
+    try {
+      rec = new SR();
+      rec.lang = langSel?.value || "mr-IN";
+      rec.interimResults = false;
+      rec.continuous = false;
+      active = true;
+      btn.textContent = "⏹️ थांबा...";
+      btn.classList.add("danger");
+      if (statusEl) statusEl.textContent = "🎙️ ऐकत आहे... स्पष्ट बोला";
+      rec.onresult = (ev: any) => {
+        const parts: string[] = [];
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          if (ev.results[i]?.isFinal) parts.push(String(ev.results[i][0]?.transcript || "").trim());
+        }
+        const spoken = parts.join(" ").trim();
+        if (spoken) {
+          target.value = target.value.trim() ? `${target.value.trim()} ${spoken}` : spoken;
+          showToast("✅ आवाज मजकुरात जोडला!", "ok");
+        }
+      };
+      rec.onerror = (ev: any) => {
+        if (ev?.error !== "aborted") showToast(`Voice एरर: ${ev?.error || "माईक परवानगी तपासा"}`, "err");
+        stop();
+      };
+      rec.onend = () => stop();
+      rec.start();
+    } catch {
+      showToast("माईक सुरू करता आला नाही.", "err");
+      stop();
+    }
+  });
+  return stop;
+}
+
 export async function openSmartAlertsModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
   const cases = preloaded || await listCourtCases(uid);
   const alerts = computeCaseAlerts(cases);
+  const notifState = typeof Notification !== "undefined" ? Notification.permission : "unsupported";
 
   const listHtml = alerts.length
     ? alerts.map((a) => {
@@ -134,9 +210,10 @@ export async function openSmartAlertsModal(preloaded?: CourtCase[]): Promise<voi
     : `<div class="muted" style="padding:18px;text-align:center;">🎉 सध्या कोणताही तातडीचा अलर्ट नाही!</div>`;
 
   openTitledModal("vcpAlertsModal", `🔔 स्मार्ट सुनावणी व मुदत अलर्ट (${alerts.length})`, `
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-      <button type="button" id="vcpAlertWaBtn" class="success" style="flex:1;">📲 WhatsApp समरी पाठवा</button>
-      <button type="button" id="vcpAlertIcsBtn" class="primary" style="flex:1;">📅 Calendar (.ics)</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+      <button type="button" id="vcpAlertWaBtn" class="success sm" style="flex:1;">📲 WhatsApp समरी</button>
+      <button type="button" id="vcpAlertIcsBtn" class="primary sm" style="flex:1;">📅 Calendar (.ics)</button>
+      ${notifState !== "unsupported" ? `<button type="button" id="vcpAlertNotifBtn" class="sm" style="flex:1;">${notifState === "granted" ? "✅ अलर्ट चालू" : "🔔 Browser अलर्ट"}</button>` : ""}
     </div>
     <div style="max-height:58vh;overflow:auto;">${listHtml}</div>
   `);
@@ -150,9 +227,308 @@ export async function openSmartAlertsModal(preloaded?: CourtCase[]): Promise<voi
   });
 
   document.getElementById("vcpAlertIcsBtn")?.addEventListener("click", () => downloadHearingsIcs(cases));
+
+  document.getElementById("vcpAlertNotifBtn")?.addEventListener("click", async () => {
+    if (typeof Notification === "undefined") return;
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") {
+      try { localStorage.removeItem(`${NOTIF_LAST_KEY}${uid}`); } catch {}
+      maybeNotifyDailyHearings(cases);
+      showToast("✅ डेली सुनावणी Browser अलर्ट चालू झाले!", "ok");
+    } else {
+      showToast("ब्राउझर सेटिंग्जमधून Notification परवानगी द्या.", "err");
+    }
+  });
 }
 
-// ===== 2. Today Board & Advocate/Court-Wise Daily Cause List =====
+export async function openHearingCalendarModal(preloaded?: CourtCase[], onUpdated?: () => void): Promise<void> {
+  const uid = getState().user?.uid;
+  if (!uid) return;
+  const cases = preloaded || await listCourtCases(uid);
+  const todayIso = getIstTodayIso(0);
+  const [ty, tm] = todayIso.split("-").map(Number);
+  let viewYear = ty;
+  let viewMonth = tm - 1;
+  let selectedIso = todayIso;
+
+  const MONTHS_MR = ["जानेवारी", "फेब्रुवारी", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑगस्ट", "सप्टेंबर", "ऑक्टोबर", "नोव्हेंबर", "डिसेंबर"];
+  const DAYS_MR = ["रवि", "सोम", "मंगळ", "बुध", "गुरु", "शुक्र", "शनि"];
+
+  const byDate = new Map<string, CourtCase[]>();
+  for (const c of cases) {
+    if (isCaseClosedOrWithdrawn(c) || !c.nextHearingDate) continue;
+    const d = c.nextHearingDate.slice(0, 10);
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d)!.push(c);
+  }
+
+  const render = () => {
+    const firstDow = new Date(Date.UTC(viewYear, viewMonth, 1)).getUTCDay();
+    const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
+    const ymPrefix = `${viewYear}-${String(viewMonth + 1).padStart(2, "0")}`;
+    let monthTotal = 0;
+
+    let cells = DAYS_MR.map((d) => `<div class="muted" style="text-align:center;font-size:0.68rem;font-weight:700;padding:3px 0;">${d}</div>`).join("");
+    for (let i = 0; i < firstDow; i++) cells += `<div></div>`;
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${ymPrefix}-${String(day).padStart(2, "0")}`;
+      const cnt = byDate.get(iso)?.length || 0;
+      monthTotal += cnt;
+      const isToday = iso === todayIso;
+      const isSel = iso === selectedIso;
+      const bg = isSel ? "var(--accent)" : (isToday ? "rgba(239,68,68,0.18)" : (cnt ? "rgba(56,189,248,0.12)" : "var(--meta-bg)"));
+      const fg = isSel ? "#090a0d" : "inherit";
+      const brd = isToday ? "1px solid #ef4444" : "1px solid var(--border)";
+      cells += `<button type="button" data-cal-day="${iso}" style="min-height:40px;padding:3px 2px;border-radius:8px;background:${bg};color:${fg};border:${brd};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:0.76rem;">
+        <span>${day}</span>
+        ${cnt ? `<span style="font-size:0.62rem;font-weight:800;padding:0 5px;border-radius:999px;background:${isSel ? "#090a0d" : "#2563eb"};color:#fff;">${cnt}</span>` : ""}
+      </button>`;
+    }
+
+    const dayCases = byDate.get(selectedIso) || [];
+    const dayListHtml = dayCases.length
+      ? dayCases.map((c, idx) => `
+          <div class="card-box" style="padding:8px 10px;margin-bottom:6px;border-left:3px solid var(--accent);">
+            <div class="row-between" style="gap:6px;">
+              <strong style="font-size:0.84rem;">${idx + 1}. ${esc(c.borrowerName)}</strong>
+              <button type="button" class="xs primary" data-cal-voice="${esc(c.id)}">🎙️ नोंद</button>
+            </div>
+            <div class="muted" style="font-size:0.74rem;margin-top:2px;">${esc(c.caseNo || c.cnr || "-")} • ${esc(c.courtName || "-")} • ${esc(c.stage || "-")}</div>
+          </div>`).join("")
+      : `<div class="muted" style="padding:12px;text-align:center;font-size:0.78rem;">${esc(fmtDateShort(selectedIso))} रोजी कोणतीही सुनावणी नाही.</div>`;
+
+    openTitledModal("vcpCalendarModal", `📅 मासिक सुनावणी कॅलेंडर (${monthTotal} सुनावण्या)`, `
+      <div class="row-between" style="margin-bottom:8px;gap:6px;">
+        <button type="button" id="calPrevBtn" class="sm">◀ मागे</button>
+        <strong style="font-size:0.92rem;">${MONTHS_MR[viewMonth]} ${viewYear}</strong>
+        <div style="display:flex;gap:4px;">
+          <button type="button" id="calTodayBtn" class="xs">आज</button>
+          <button type="button" id="calNextBtn" class="sm">पुढे ▶</button>
+        </div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:10px;">${cells}</div>
+      <div class="row-between" style="margin-bottom:6px;padding-top:6px;border-top:1px solid var(--border);">
+        <strong style="font-size:0.84rem;">📋 ${esc(fmtDateShort(selectedIso))} (${dayCases.length})</strong>
+        ${dayCases.length ? `<button type="button" id="calBulkBtn" class="xs success">⚡ एकत्र तारीख बदला</button>` : ""}
+      </div>
+      <div style="max-height:30vh;overflow:auto;">${dayListHtml}</div>
+    `);
+
+    const root = document.getElementById("vcpCalendarModal");
+    if (!root) return;
+    root.querySelector("#calPrevBtn")?.addEventListener("click", () => { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } render(); });
+    root.querySelector("#calNextBtn")?.addEventListener("click", () => { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } render(); });
+    root.querySelector("#calTodayBtn")?.addEventListener("click", () => { viewYear = ty; viewMonth = tm - 1; selectedIso = todayIso; render(); });
+    root.querySelectorAll("[data-cal-day]").forEach((b) => b.addEventListener("click", () => {
+      selectedIso = b.getAttribute("data-cal-day") || todayIso;
+      render();
+    }));
+    root.querySelector("#calBulkBtn")?.addEventListener("click", () => {
+      closeModal("vcpCalendarModal");
+      void openBulkAdjournModal(cases, selectedIso, onUpdated);
+    });
+    root.querySelectorAll("[data-cal-voice]").forEach((b) => b.addEventListener("click", () => {
+      const cid = b.getAttribute("data-cal-voice") || "";
+      closeModal("vcpCalendarModal");
+      void openVoiceHearingNoteModal(cases, cid, onUpdated);
+    }));
+  };
+
+  render();
+}
+
+export async function openBulkAdjournModal(preloaded?: CourtCase[], initialDate?: string, onUpdated?: () => void): Promise<void> {
+  const uid = getState().user?.uid;
+  if (!uid) return;
+  const cases = preloaded || await listCourtCases(uid);
+  let fromDate = initialDate || getIstTodayIso(0);
+  let stopVoice: (() => void) | null = null;
+
+  const render = () => {
+    stopVoice?.();
+    const matches = cases.filter((c) => !isCaseClosedOrWithdrawn(c) && (fromDate === "ALL_PENDING"
+      ? ((diffDaysFromToday(c.nextHearingDate || "") ?? -1) < 0)
+      : c.nextHearingDate === fromDate));
+
+    const stageOpts = `<option value="">-- सध्याचाच स्टेज ठेवा --</option>` +
+      CASE_STAGES.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+
+    const rowsHtml = matches.length ? matches.map((c) => `
+      <label class="card-box" style="display:flex;align-items:flex-start;gap:8px;padding:8px;margin-bottom:5px;cursor:pointer;">
+        <input type="checkbox" data-ba-chk="${esc(c.id)}" checked style="margin-top:3px;" />
+        <span style="flex:1;min-width:0;font-size:0.8rem;">
+          <strong>${esc(c.borrowerName)}</strong> <span class="muted">(${esc(c.caseNo || c.cnr || "-")})</span>
+          <div class="muted" style="font-size:0.72rem;">${esc(c.courtName || "-")} • ${esc(c.stage || "-")}</div>
+        </span>
+      </label>`).join("")
+      : `<div class="muted" style="padding:14px;text-align:center;">या तारखेला एकही चालू केस नाही. वरून दुसरी तारीख निवडा.</div>`;
+
+    openTitledModal("vcpBulkAdjournModal", "⚡ एकत्र सुनावणी तारीख बदला (Bulk Update)", `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
+        <input type="date" id="baFromDate" value="${fromDate === "ALL_PENDING" ? getIstTodayIso(0) : fromDate}" style="flex:1;" />
+        <button type="button" id="baTodayBtn" class="xs">आज</button>
+        <button type="button" id="baOverdueBtn" class="xs warn">जुन्या बाकी</button>
+      </div>
+      <div class="row-between" style="margin-bottom:6px;font-size:0.76rem;">
+        <span>निवडलेल्या केसेस (${matches.length}):</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="baAllBtn" class="xs">सर्व निवडा</button>
+          <button type="button" id="baNoneBtn" class="xs">कोणीही नाही</button>
+        </div>
+      </div>
+      <div style="max-height:26vh;overflow:auto;margin-bottom:10px;">${rowsHtml}</div>
+      <div class="card-box" style="padding:10px;">
+        <div class="grid-2" style="gap:6px;margin-bottom:6px;">
+          <div class="field"><label>📅 नवीन पुढील तारीख *</label><input type="date" id="baNextDate" value="${addDaysIso(getIstTodayIso(0), 15)}" /></div>
+          <div class="field"><label>📌 नवीन स्टेज (ऐच्छिक)</label><select id="baNextStage">${stageOpts}</select></div>
+        </div>
+        <div class="field" style="margin-bottom:8px;">
+          <div class="row-between"><label>📝 ऑर्डर / कारण टीप</label><div style="display:flex;gap:4px;"><select id="baLang" class="xs" style="padding:2px 4px;font-size:0.7rem;"><option value="mr-IN">मराठी</option><option value="en-IN">EN</option></select><button type="button" id="baVoiceBtn" class="xs primary">🎙️ बोला (Voice)</button></div></div>
+          <input type="text" id="baNote" placeholder="उदा. न्यायाधीश रजेवर / पुढील तारीख दिली" />
+        </div>
+        <button type="button" id="baApplyBtn" class="success" style="width:100%;" ${matches.length ? "" : "disabled"}>✅ निवडलेल्या केसेस अपडेट करा</button>
+        <div id="baStatus" class="muted" style="font-size:0.76rem;margin-top:6px;"></div>
+      </div>
+    `);
+
+    const root = document.getElementById("vcpBulkAdjournModal");
+    if (!root) return;
+    stopVoice = bindVoiceDictation(
+      root.querySelector("#baVoiceBtn") as HTMLButtonElement | null,
+      root.querySelector("#baNote") as HTMLInputElement | null,
+      root.querySelector("#baLang") as HTMLSelectElement | null,
+      root.querySelector("#baStatus") as HTMLElement | null
+    );
+
+    root.querySelector("#baFromDate")?.addEventListener("change", (ev) => { fromDate = (ev.target as HTMLInputElement).value || getIstTodayIso(0); render(); });
+    root.querySelector("#baTodayBtn")?.addEventListener("click", () => { fromDate = getIstTodayIso(0); render(); });
+    root.querySelector("#baOverdueBtn")?.addEventListener("click", () => { fromDate = "ALL_PENDING"; render(); });
+    root.querySelector("#baAllBtn")?.addEventListener("click", () => root.querySelectorAll<HTMLInputElement>("[data-ba-chk]").forEach((c) => { c.checked = true; }));
+    root.querySelector("#baNoneBtn")?.addEventListener("click", () => root.querySelectorAll<HTMLInputElement>("[data-ba-chk]").forEach((c) => { c.checked = false; }));
+
+    root.querySelector("#baApplyBtn")?.addEventListener("click", async () => {
+      const nextDate = (root.querySelector("#baNextDate") as HTMLInputElement)?.value || "";
+      const nextStage = (root.querySelector("#baNextStage") as HTMLSelectElement)?.value || "";
+      const note = (root.querySelector("#baNote") as HTMLInputElement)?.value.trim() || "पुढील तारीख दिली (Bulk Update)";
+      if (!nextDate) { showToast("नवीन पुढील तारीख निवडा.", "err"); return; }
+
+      const selectedIds = Array.from(root.querySelectorAll<HTMLInputElement>("[data-ba-chk]:checked")).map((x) => x.getAttribute("data-ba-chk") || "");
+      if (!selectedIds.length) { showToast("किमान एक केस निवडा.", "err"); return; }
+
+      const btn = root.querySelector("#baApplyBtn") as HTMLButtonElement;
+      const st = root.querySelector("#baStatus") as HTMLElement;
+      btn.disabled = true;
+      let done = 0; let failed = 0;
+
+      for (const id of selectedIds) {
+        const c = matches.find((x) => x.id === id);
+        if (!c) continue;
+        st.textContent = `अपडेट होत आहे: ${done + failed + 1}/${selectedIds.length} (${c.borrowerName})...`;
+        try {
+          const hist = [...(c.hearings || [])];
+          if (c.nextHearingDate) {
+            hist.unshift({ date: c.nextHearingDate, stage: c.stage || "सुनावणी", orderNote: note, nextDate });
+          }
+          await saveCourtCase(uid, {
+            ...c,
+            nextHearingDate: nextDate,
+            stage: nextStage || c.stage,
+            hearings: hist
+          });
+          done++;
+        } catch {
+          failed++;
+        }
+      }
+      stopVoice?.();
+      showToast(`✅ ${done} केसेस अपडेट झाल्या${failed ? ` (${failed} अयशस्वी)` : ""}!`, done ? "ok" : "err");
+      closeModal("vcpBulkAdjournModal");
+      onUpdated?.();
+    });
+  };
+
+  render();
+}
+
+export async function openVoiceHearingNoteModal(preloaded?: CourtCase[], preselectCaseId?: string, onUpdated?: () => void): Promise<void> {
+  const uid = getState().user?.uid;
+  if (!uid) return;
+  const cases = (preloaded || await listCourtCases(uid)).filter((c) => !isCaseClosedOrWithdrawn(c));
+  if (!cases.length) { showToast("कोणतीही चालू केस उपलब्ध नाही.", "err"); return; }
+
+  const opts = cases.map((c) => `<option value="${esc(c.id)}" ${c.id === preselectCaseId ? "selected" : ""}>${esc(c.borrowerName)} (${esc(c.caseNo || c.cnr || "-")})</option>`).join("");
+  const stageOpts = `<option value="">-- सध्याचाच स्टेज --</option>` +
+    CASE_STAGES.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+
+  openTitledModal("vcpVoiceNoteModal", "🎙️ बोलून सुनावणी नोंद (Voice-to-Text)", `
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <div class="field">
+        <label>⚖️ केस निवडा</label>
+        <select id="vnCaseSel" style="width:100%;">${opts}</select>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <select id="vnLang" style="flex:1;">
+          <option value="mr-IN">🇮🇳 मराठी (Marathi)</option>
+          <option value="en-IN">🇬🇧 English (India)</option>
+          <option value="hi-IN">🇮🇳 हिंदी (Hindi)</option>
+        </select>
+        <button type="button" id="vnMicBtn" class="primary" style="flex:1;">🎙️ बोला (Voice)</button>
+      </div>
+      <div id="vnStatus" class="muted" style="font-size:0.76rem;min-height:16px;"></div>
+      <div class="field">
+        <label>📝 कोर्ट ऑर्डर / सुनावणी टीप (बोलून किंवा टाईप करा)</label>
+        <textarea id="vnText" rows="4" placeholder="उदा. समन्स बजावले गेले, प्रतिवादी हजर, पुढील तारीख पुराव्यासाठी दिली..."></textarea>
+      </div>
+      <div class="grid-2" style="gap:6px;">
+        <div class="field"><label>📅 पुढील तारीख (ऐच्छिक)</label><input type="date" id="vnNextDate" /></div>
+        <div class="field"><label>📌 नवीन स्टेज (ऐच्छिक)</label><select id="vnStage">${stageOpts}</select></div>
+      </div>
+      <button type="button" id="vnSaveBtn" class="success" style="width:100%;">💾 सुनावणी नोंद सेव्ह करा</button>
+    </div>
+  `);
+
+  const root = document.getElementById("vcpVoiceNoteModal");
+  if (!root) return;
+  const stopVoice = bindVoiceDictation(
+    root.querySelector("#vnMicBtn") as HTMLButtonElement | null,
+    root.querySelector("#vnText") as HTMLTextAreaElement | null,
+    root.querySelector("#vnLang") as HTMLSelectElement | null,
+    root.querySelector("#vnStatus") as HTMLElement | null
+  );
+
+  root.querySelector("#vnSaveBtn")?.addEventListener("click", async () => {
+    const cid = (root.querySelector("#vnCaseSel") as HTMLSelectElement)?.value || "";
+    const note = (root.querySelector("#vnText") as HTMLTextAreaElement)?.value.trim() || "";
+    const nextDate = (root.querySelector("#vnNextDate") as HTMLInputElement)?.value || "";
+    const nextStage = (root.querySelector("#vnStage") as HTMLSelectElement)?.value || "";
+    if (!note && !nextDate) { showToast("आधी टीप बोला/लिहा किंवा पुढील तारीख निवडा.", "err"); return; }
+
+    const c = cases.find((x) => x.id === cid);
+    if (!c) return;
+    stopVoice();
+    try {
+      const hist = [...(c.hearings || [])];
+      hist.unshift({
+        date: c.nextHearingDate || getIstTodayIso(0),
+        stage: nextStage || c.stage || "सुनावणी",
+        orderNote: note || "सुनावणी अपडेट",
+        ...(nextDate ? { nextDate } : {})
+      });
+      await saveCourtCase(uid, {
+        ...c,
+        ...(nextDate ? { nextHearingDate: nextDate } : {}),
+        ...(nextStage ? { stage: nextStage } : {}),
+        hearings: hist
+      });
+      showToast(`✅ '${c.borrowerName}' ची सुनावणी नोंद सेव्ह झाली!`, "ok");
+      closeModal("vcpVoiceNoteModal");
+      onUpdated?.();
+    } catch (e: any) {
+      showToast(e?.message || "सेव्ह करताना त्रुटी आली.", "err");
+    }
+  });
+}
+
 export async function openCauseListProModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -235,7 +611,6 @@ export async function openCauseListProModal(preloaded?: CourtCase[]): Promise<vo
   });
 }
 
-// ===== 3. Advocate, Judge & Opposing Lawyer Directory =====
 export async function openAdvocateDirectoryModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -316,7 +691,6 @@ export async function openAdvocateDirectoryModal(preloaded?: CourtCase[]): Promi
   document.getElementById("dirTabJudge")?.addEventListener("click", () => { tab = "judge"; render(inp.value); });
 }
 
-// ===== 4. Chronological Case Timeline & Hearing History =====
 export async function openCaseTimelineModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -386,7 +760,6 @@ export async function openCaseTimelineModal(preloaded?: CourtCase[]): Promise<vo
   });
 }
 
-// ===== 5. Offline Legal Ready Reckoner (Bare Acts & Limitation Guide) =====
 const LEGAL_SECTIONS = [
   { cat: "NI Act 1881", title: "कलम 138 — चेक बाऊन्स मुदत", body: "1) चेक बाऊन्स झाल्यापासून 30 दिवसांच्या आत लेखी डिमांड नोटीस पाठवणे आवश्यक.\n2) नोटीस मिळाल्यापासून आरोपीला पैसे भरण्यासाठी 15 दिवसांची मुदत.\n3) 15 दिवस संपल्यापासून पुढील 30 दिवसांत मॅजिस्ट्रेट कोर्टात केस दाखल करणे." },
   { cat: "NI Act 1881", title: "कलम 143A व 148 — अंतरिम भरपाई (20%)", body: "कलम 143A: ट्रायल सुरू असताना कोर्ट आरोपीला चेक रकमेच्या 20% पर्यंत अंतरिम भरपाई (60 दिवसांत) देण्याचा आदेश देऊ शकते.\nकलम 148: अपीलात किमान 20% रक्कम जमा करणे बंधनकारक." },
@@ -419,7 +792,6 @@ export function openLegalReadyReckonerModal(): void {
   });
 }
 
-// ===== 6. Portfolio, Recovery & Legal Expense Analytics =====
 export async function openPortfolioAnalyticsModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;

@@ -1,15 +1,15 @@
-// Vyaj Cases Pro v2.1 - Main Controller with Side Drawer Quick Controls, Theme Switcher, Recycle Bin & Legal Suite
+// Vyaj Cases Pro v2.2 - Main Controller with Side Drawer Quick Controls, Theme Switcher, Recycle Bin, Calendar, Bulk Update & Voice Notes
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
 import { listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday, type CourtCase } from "./data/cases-repo.js";
 import { initSecurityWatcher, isPinEnabled, isUnlockedInSession, showPinOverlay, lockSessionNow, syncProfileFromCloud, secureSignOut } from "./features/cases-security.js";
 import { isWeeklyBackupDue } from "./features/cases-vault.js";
-import { computeCaseAlerts } from "./features/cases-suite.js";
+import { computeCaseAlerts, maybeNotifyDailyHearings } from "./features/cases-suite.js";
 import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v2.0.5";
+const APP_VERSION = "v2.0.6";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
@@ -55,7 +55,6 @@ function money(n: number): string {
   return formatPaiseInr(toPaise(n));
 }
 
-// ===== Side Drawer Menu (Quick Controls + Theme Switcher + Live Badges + Search) =====
 interface DrawerItem {
   id: string;
   section: string;
@@ -73,8 +72,11 @@ function getDrawerItems(): DrawerItem[] {
   return [
     { id: "cases", section: "मुख्य कामकाज", icon: "⚖️", label: "कोर्ट केसेस (Court Cases OS)", sub: "सर्व केसेस, PDFs, Smart PDF, Pro टूल्स", keywords: "cases court os pdf", action: () => void openCasesWorkspace() },
     { id: "cause", section: "मुख्य कामकाज", icon: "📋", label: "Today Board & Daily Cause List", sub: "कोर्ट / वकिलांनुसार सुनावणी यादी + A4 Print", keywords: "cause list today board tomorrow hearing", action: async () => (await import("./features/cases-suite.js")).openCauseListProModal(cachedCases) },
+    { id: "calendar", section: "मुख्य कामकाज", icon: "📅", label: "मासिक सुनावणी कॅलेंडर (Calendar)", sub: "महिन्यातील सर्व तारखा व सुनावणी संख्या पहा", keywords: "calendar month grid hearing date schedule", action: async () => (await import("./features/cases-suite.js")).openHearingCalendarModal(cachedCases, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
+    { id: "bulkadj", section: "मुख्य कामकाज", icon: "⚡", label: "एकत्र तारीख बदला (Bulk Update)", sub: "एका दिवसाच्या अनेक केसेसना नवीन तारीख द्या", keywords: "bulk adjourn update date stage multiple", action: async () => (await import("./features/cases-suite.js")).openBulkAdjournModal(cachedCases, undefined, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
+    { id: "voicenote", section: "मुख्य कामकाज", icon: "🎙️", label: "बोलून सुनावणी नोंद (Voice Note)", sub: "मराठी / इंग्रजी बोलून कोर्ट ऑर्डर सेव्ह करा", keywords: "voice mic speech dictate hearing note marathi", action: async () => (await import("./features/cases-suite.js")).openVoiceHearingNoteModal(cachedCases, undefined, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
     { id: "books", section: "मुख्य कामकाज", icon: "📚", label: "वैधानिक वह्या (Statutory Books)", sub: "Form 8, 9, 10, 13 व बॅलन्स शीट", keywords: "books statutory form 8 9 10 13", action: async () => (await import("./features/books.js")).openStatutoryBooksWorkspace(cachedCases, "balance") },
-    { id: "alerts", section: "मुख्य कामकाज", icon: "🔔", label: "स्मार्ट सुनावणी व मुदत अलर्ट", sub: "उद्याच्या सुनावण्या, NI 138, Darkhast + .ics", keywords: "alert bell reminder ni138 darkhast calendar", badgeHtml: alertCount > 0 ? `<span class="badge pending">${alertCount}</span>` : "", action: async () => (await import("./features/cases-suite.js")).openSmartAlertsModal(cachedCases) },
+    { id: "alerts", section: "मुख्य कामकाज", icon: "🔔", label: "स्मार्ट सुनावणी व मुदत अलर्ट", sub: "उद्याच्या सुनावण्या, NI 138, Darkhast + .ics", keywords: "alert bell reminder ni138 darkhast calendar notification", badgeHtml: alertCount > 0 ? `<span class="badge pending">${alertCount}</span>` : "", action: async () => (await import("./features/cases-suite.js")).openSmartAlertsModal(cachedCases) },
 
     { id: "dir", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "👨‍⚖️", label: "वकील व न्यायाधीश डिरेक्टरी", sub: "केस संख्या, वकील फी, थेट Call/WhatsApp", keywords: "advocate lawyer judge directory fee", action: async () => (await import("./features/cases-suite.js")).openAdvocateDirectoryModal(cachedCases) },
     { id: "timeline", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "🕒", label: "केस टाईमलाईन व संपूर्ण इतिहास", sub: "दाखल ते आजपर्यंतचा तारीखवार इतिहास", keywords: "timeline history hearing print whatsapp", action: async () => (await import("./features/cases-suite.js")).openCaseTimelineModal(cachedCases) },
@@ -146,7 +148,7 @@ function openSideDrawer() {
         <button type="button" id="drwQuickLock" class="sm" title="App Lock करा">🔒 Lock</button>
       </div>
 
-      <input id="drwSearchInp" placeholder="🔍 मेन्यू शोधा (उदा. Backup, Trash, PIN...)" style="width:100%;margin-bottom:10px;" />
+      <input id="drwSearchInp" placeholder="🔍 मेन्यू शोधा (उदा. Calendar, Voice, Bulk...)" style="width:100%;margin-bottom:10px;" />
       <div id="drwListWrap" style="flex:1;overflow:auto;">${renderList()}</div>
 
       <div class="row-between" style="padding-top:8px;margin-top:6px;border-top:1px solid var(--border);font-size:0.72rem;">
@@ -314,6 +316,7 @@ async function refreshHomeData() {
     showToast(e?.message || "केसेस लोड करताना त्रुटी.", "err");
   }
   renderHomeDashboard();
+  maybeNotifyDailyHearings(cachedCases);
 }
 
 function wireEvents() {
