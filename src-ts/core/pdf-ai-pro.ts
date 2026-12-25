@@ -1,25 +1,32 @@
 // Smart PDF Pro v2.2.0: Turbo AI-First Vision Scanner, Document Auto-Classifier, Missing-Doc Radar & Clean Enhanced Page Export
 import { processPixels } from "./background.js";
 
-const GEMINI_KEY_STORAGE = "vcp_gemini_api_key_v1";
-
-export function getSavedGeminiKey(): string {
-  try { return (localStorage.getItem(GEMINI_KEY_STORAGE) || "").trim(); } catch { return ""; }
+import { getState } from "./store.js";
+let session: { owner: ReturnType<typeof getState>["user"]; key: string } | undefined;
+let pending = new AbortController();
+export function clearGeminiSession() {
+  pending.abort(); pending = new AbortController(); session = undefined;
+  try { for (const k of ["vcp_gemini_api_key_v1","vyaj_gemini_api_key"]) localStorage.removeItem(k); } catch {}
 }
-
+export function getSavedGeminiKey(): string {
+  return session && session.owner === getState().user ? session.key : "";
+}
 export function promptSetGeminiKey(): string {
-  const cur = getSavedGeminiKey();
-  const next = window.prompt(
-    "तुमची मोफत Google AI Studio (Gemini) API Key टाका.\n(aistudio.google.com वरून मोफत मिळते. ही Key फक्त तुमच्या फोनमध्ये सुरक्षित राहील. काढून टाकण्यासाठी रिकामे ठेवा):",
-    cur
-  );
-  if (next === null) return cur;
-  const trimmed = next.trim();
-  try {
-    if (trimmed) localStorage.setItem(GEMINI_KEY_STORAGE, trimmed);
-    else localStorage.removeItem(GEMINI_KEY_STORAGE);
-  } catch {}
-  return trimmed;
+  const user = getState().user;
+  if (!user) return "";
+  const next = window.prompt("Gemini API Key • फक्त या सत्रासाठी. काढण्यासाठी रिकामे ठेवा.");
+  if (next === null) return getSavedGeminiKey();
+  clearGeminiSession();
+  session = {owner:user, key:next.trim()};
+  return session.key;
+}
+export function geminiRequest(model:string,key:string,opts:RequestInit) {
+  if (!key || key!==getSavedGeminiKey()) throw Error("Session changed");
+  return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+    ...opts, method:"POST", redirect:"error", cache:"no-store",
+    headers:{"Content-Type":"application/json","x-goog-api-key":key},
+    signal:AbortSignal.any([pending.signal,AbortSignal.timeout(30000),...(opts.signal?[opts.signal]:[])])
+  });
 }
 
 export interface RadarResult {
@@ -120,8 +127,9 @@ export async function runAiVisionDeepRead(
   file: File,
   kind: string,
   tags: string[],
-  opts?: { silent?: boolean }
+  opts?: { silent?: boolean; signal?: AbortSignal }
 ): Promise<AiVisionResult> {
+  if(!confirm("या फाइलमधील प्रतिमा Google Gemini कडे पाठवायच्या का?")) throw Error("AI cancelled");
   let apiKey = getSavedGeminiKey();
   if (!apiKey && !opts?.silent) apiKey = promptSetGeminiKey();
   if (!apiKey) throw new Error("AI Deep Read साठी Gemini API Key आवश्यक आहे.");
@@ -175,11 +183,7 @@ Omit any key not clearly present. Never guess or fabricate.`;
   let json: any = null;
   let lastErr = "";
   for (const model of models) {
-    const resp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+    const resp = await geminiRequest(model,apiKey,{signal:opts?.signal,
         body: JSON.stringify({
           contents: [{ parts }],
           generationConfig: { temperature: 0.1, responseMimeType: "application/json" }
@@ -190,8 +194,8 @@ Omit any key not clearly present. Never guess or fabricate.`;
       json = await resp.json();
       break;
     }
-    const errText = await resp.text().catch(() => "");
-    lastErr = `${model} (${resp.status}): ${errText.slice(0, 100)}`;
+
+    lastErr = `${model} (${resp.status})`;
     if (resp.status === 400 || resp.status === 401 || resp.status === 403) break;
   }
   if (!json) {
