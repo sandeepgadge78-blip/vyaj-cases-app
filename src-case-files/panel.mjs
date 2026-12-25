@@ -58,7 +58,14 @@ el('h3',selected?.borrowerName||'📥 Smart PDF Auto-Import',root);
 el('p','PDF, JPG, PNG किंवा WebP निवडा. सर्व तपशील व कागदपत्रे आपोआप भरली जातील.',root);
 for(const r of selected?.caseFiles||[]){
 const details=el('details','',root);
-el('summary',r.fileName+' · '+r.tags.length+' pages',details);
+const revCnt=(r.tags||[]).filter(t=>t==="Review").length;
+el('summary',r.fileName+' · '+r.tags.length+' pages'+(revCnt?' · ⚠️ '+revCnt+' अस्पष्ट':''),details);
+button(details,'🔬 अस्पष्ट पाने Deep Re-Scan करा (Auto-Fix)',async()=>{
+check();status.textContent='📥 सेव्ह केलेली फाईल लोड होत आहे…';
+const blob=await restoreFile(r,id=>api.read(selected.id,id));
+const f=new File([blob],r.fileName,{type:r.mime||'application/pdf'});
+await processFile(f,selected);
+});
 if(r.inferred?.length)el("p","Layout suggestions · p. "+r.inferred.join(", "),details);
 for(const [k,v] of Object.entries(r.fields))el('div',(FIELD_LABELS[k]||k)+' · '+v+' (प. '+(r.source[k]||'manual')+')',details);
 for(const event of r.events||[])el("p",event.kind+" · प. "+event.page+" · "+Object.values(event.facts).join(" · "),details);
@@ -77,6 +84,77 @@ a.rel='noopener noreferrer';a.target='_blank';a.href=url+'#page='+g.start;a.clic
 });
 }
 }
+
+if(!selected){
+const unclearJobs=[];
+for(const c of cases||[]){
+for(const r of c.caseFiles||[]){
+const rev=(r.tags||[]).filter(t=>t==="Review").length;
+if(rev>0)unclearJobs.push({c,r,rev});
+}
+}
+if(unclearJobs.length){
+const totalRev=unclearJobs.reduce((a,x)=>a+x.rev,0);
+const box=el('div','',root);
+box.style.cssText='padding:10px;border-radius:10px;margin:8px 0 12px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);';
+el('div','🔬 आधी अपलोड केलेल्या '+unclearJobs.length+' PDF मध्ये एकूण '+totalRev+' अस्पष्ट पाने सापडली आहेत.',box).style.cssText='font-weight:700;font-size:0.84rem;margin-bottom:6px;';
+const batchSt=el('div','नवीन Deep OCR + QR इंजिनने ही सर्व अस्पष्ट पाने आपोआप स्वच्छ करून रिकामे तपशील अपडेट करता येतील.',box);
+batchSt.style.cssText='font-size:0.75rem;margin-bottom:8px;opacity:0.85;';
+const batchBtn=button(box,'⚡ सर्व जुन्या PDF ऑटो Deep Re-Scan व सेव्ह करा ('+unclearJobs.length+')',async()=>{
+check();
+batchBtn.disabled=input.disabled=busy=true;
+let fixedFiles=0,fixedPages=0,failed=0;
+try{
+const {readPages,preprocessForOcr,bounded:limit}=await import('./reader.mjs');
+for(let idx=0;idx<unclearJobs.length;idx++){
+if(!root.open)break;
+const {c,r,rev}=unclearJobs[idx];
+batchSt.textContent='🔄 ('+(idx+1)+'/'+unclearJobs.length+') '+c.borrowerName+' — सेव्ह PDF लोड होत आहे…';
+try{
+const blob=await restoreFile(r,id=>api.read(c.id,id));
+const f=new File([blob],r.fileName,{type:r.mime||'application/pdf'});
+const layouts=[];
+let pages;
+if((r.mime||'application/pdf')!=='application/pdf'){
+const bmp=await createImageBitmap(f);
+let ocrW;
+try{
+const sc=Math.min(1,2100/Math.max(bmp.width,bmp.height));
+const cv=document.createElement('canvas');cv.width=Math.ceil(bmp.width*sc);cv.height=Math.ceil(bmp.height*sc);
+cv.getContext('2d').drawImage(bmp,0,0,cv.width,cv.height);
+const proc=await preprocessForOcr(cv,true);
+ocrW=await limit((await api.ocr()).createWorker('mar+eng'),60000);
+const {data:d}=await limit(ocrW.recognize(proc),45000);
+pages=[String(d?.text||'').slice(0,80000)];
+cv.width=1;cv.height=1;proc.width=1;proc.height=1;
+}finally{bmp.close();await ocrW?.terminate().catch(()=>{});}
+}else{
+pages=await readPages(f,(p,t,mode='PDF')=>{
+check();batchSt.textContent='🔬 ('+(idx+1)+'/'+unclearJobs.length+') '+c.borrowerName+' · '+mode+' '+p+'/'+t;
+},api.ocr?async()=>{const mod=await api.ocr();check();return mod.createWorker('mar+eng')}:undefined,controller.signal,undefined,layouts);
+}
+const analysed=analyse(pages,layouts);
+const newRev=analysed.tags.filter(t=>t==='Review').length;
+const rec={
+sha256:r.sha256,mime:r.mime||'application/pdf',roles:analysed.roles,starts:analysed.starts,
+titles:analysed.titles,fileName:r.fileName,tags:[...analysed.tags],inferred:analysed.inferred,
+fields:analysed.fields,events:analysed.events,originalFields:analysed.fields,source:analysed.source,
+pageTexts:analysed.pageTexts,verified:false,pageSubDocIds:r.pageSubDocIds||[],uploadedAt:r.uploadedAt||new Date().toISOString()
+};
+const updated=refillFromExistingFile(c,analysed.fields,rec,true,borrowers,false);
+check();
+await api.save(updated);
+fixedFiles++;
+if(rev>newRev)fixedPages+=(rev-newRev);
+}catch{failed++;}
+}
+batchSt.textContent='✅ पूर्ण! '+fixedFiles+' जुन्या PDF अपडेट झाल्या ('+fixedPages+' अस्पष्ट पाने स्पष्ट झाली'+(failed?', '+failed+' अयशस्वी':'')+').';
+if(fixedFiles>0&&api.refresh)await api.refresh(unclearJobs[0].c.id,false);
+}finally{batchBtn.disabled=input.disabled=busy=false;}
+});
+}
+}
+
 const input=el('input','',root);input.type='file';input.accept='.pdf,.jpg,.jpeg,.png,.webp';
 const status=el('p','',root),result=el('section','',root);
 async function processFile(file,refillTarget=null){

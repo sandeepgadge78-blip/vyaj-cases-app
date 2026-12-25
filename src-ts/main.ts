@@ -9,7 +9,7 @@ import { computeCaseAlerts } from "./features/cases-suite.js";
 import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v2.1.1";
+const APP_VERSION = "v2.1.2";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
