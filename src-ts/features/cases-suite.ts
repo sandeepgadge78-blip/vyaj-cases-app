@@ -1,4 +1,4 @@
-// Vyaj Cases Pro v2.2 - Smart Alerts (+ Browser Notification), Monthly Calendar Grid, Bulk Adjournment, Voice Notes, Cause List, Directory, Timeline, Bare Acts & Analytics
+// Vyaj Cases Pro v2.3 - Smart Alerts, Calendar Grid, Bulk Adjourn, Voice Notes, CNR QR Scanner, Court Fee & Limitation Calculator, Bare Acts (+ BNS/BNSS/BSA), Visual Analytics & Stuck-Case Detector
 import { getState } from "../core/store.js";
 import { getIstTodayIso, formatPaiseInr, toPaise } from "../core/ledger-v16.js";
 import {
@@ -17,9 +17,12 @@ import {
 } from "../data/cases-repo.js";
 import { esc, fmtDateShort, cleanMobile, showToast, triggerCall, openWhatsApp, openModal, closeModal, printPureWhiteA4 } from "../ui/dom-utils.js";
 
-function openTitledModal(id: string, title: string, bodyHtml: string, maxWidth = "660px"): HTMLElement {
+function openTitledModal(id: string, title: string, bodyHtml: string, maxWidth = "660px", onClose?: () => void): HTMLElement {
   const modal = openModal(id, `<div class="modal-head"><h3>${esc(title)}</h3><button type="button" class="sm" data-vcp-close="${esc(id)}">✕</button></div>${bodyHtml}`, { maxWidth });
-  modal.querySelector(`[data-vcp-close="${id}"]`)?.addEventListener("click", () => closeModal(id));
+  modal.querySelector(`[data-vcp-close="${id}"]`)?.addEventListener("click", () => {
+    onClose?.();
+    closeModal(id);
+  });
   return modal;
 }
 
@@ -31,6 +34,12 @@ function money(n: number): string {
 function addDaysIso(baseIso: string, days: number): string {
   const dt = new Date(`${baseIso}T00:00:00Z`);
   dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function addYearsIso(baseIso: string, years: number): string {
+  const dt = new Date(`${baseIso}T00:00:00Z`);
+  dt.setUTCFullYear(dt.getUTCFullYear() + years);
   return dt.toISOString().slice(0, 10);
 }
 
@@ -188,6 +197,7 @@ function bindVoiceDictation(btn: HTMLButtonElement | null, target: HTMLTextAreaE
   return stop;
 }
 
+// ===== 1. Smart Hearing & Deadline Bell =====
 export async function openSmartAlertsModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -241,6 +251,7 @@ export async function openSmartAlertsModal(preloaded?: CourtCase[]): Promise<voi
   });
 }
 
+// ===== 2. Monthly Hearing Calendar Grid View =====
 export async function openHearingCalendarModal(preloaded?: CourtCase[], onUpdated?: () => void): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -337,6 +348,7 @@ export async function openHearingCalendarModal(preloaded?: CourtCase[], onUpdate
   render();
 }
 
+// ===== 3. Bulk Hearing Date & Stage Adjournment =====
 export async function openBulkAdjournModal(preloaded?: CourtCase[], initialDate?: string, onUpdated?: () => void): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -450,6 +462,7 @@ export async function openBulkAdjournModal(preloaded?: CourtCase[], initialDate?
   render();
 }
 
+// ===== 4. Voice-to-Text Hearing Note =====
 export async function openVoiceHearingNoteModal(preloaded?: CourtCase[], preselectCaseId?: string, onUpdated?: () => void): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -529,6 +542,356 @@ export async function openVoiceHearingNoteModal(preloaded?: CourtCase[], presele
   });
 }
 
+// ===== 5. CNR QR Code Scanner & Instant Case Lookup (NEW Phase 3) =====
+export async function openCnrQrScannerModal(preloaded?: CourtCase[], initialQuery = "", onUpdated?: () => void): Promise<void> {
+  const uid = getState().user?.uid;
+  if (!uid) return;
+  const cases = preloaded || await listCourtCases(uid);
+
+  let stream: MediaStream | null = null;
+  let rafId = 0;
+  let scanning = false;
+
+  const stopCamera = () => {
+    scanning = false;
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    if (stream) {
+      stream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+      stream = null;
+    }
+    const vid = document.getElementById("qrVideoEl") as HTMLVideoElement | null;
+    if (vid) { vid.srcObject = null; vid.style.display = "none"; }
+    const btn = document.getElementById("qrCamBtn") as HTMLButtonElement | null;
+    if (btn) btn.textContent = "📷 QR कॅमेरा सुरू करा";
+  };
+
+  const extractCnr = (raw: string): string => {
+    const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const m = clean.match(/[A-Z]{4}\d{12}/);
+    return m ? m[0] : raw.trim().toUpperCase();
+  };
+
+  openTitledModal("vcpCnrQrModal", "📷 CNR QR स्कॅनर व केस शोध", `
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;gap:6px;">
+        <input id="qrInput" value="${esc(extractCnr(initialQuery))}" placeholder="16-अंकी CNR / केस नंबर / नाव टाका..." style="flex:1;text-transform:uppercase;" />
+        <button type="button" id="qrPasteBtn" class="sm">📋 Paste</button>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button type="button" id="qrCamBtn" class="primary sm" style="flex:1;">📷 QR कॅमेरा सुरू करा</button>
+        <button type="button" id="qrEcourtsBtn" class="sm" style="flex:1;">🌐 eCourts पोर्टल</button>
+      </div>
+      <video id="qrVideoEl" playsinline muted style="display:none;width:100%;max-height:220px;border-radius:10px;background:#000;object-fit:cover;"></video>
+      <div id="qrStatus" class="muted" style="font-size:0.75rem;"></div>
+      <div id="qrResults" style="max-height:42vh;overflow:auto;"></div>
+    </div>
+  `, "640px", stopCamera);
+
+  const inp = document.getElementById("qrInput") as HTMLInputElement;
+  const stEl = document.getElementById("qrStatus") as HTMLElement;
+  const resEl = document.getElementById("qrResults") as HTMLElement;
+
+  const renderMatches = (rawVal: string) => {
+    const q = rawVal.trim().toLowerCase();
+    const extracted = extractCnr(rawVal);
+    if (!q) {
+      resEl.innerHTML = `<div class="muted" style="padding:14px;text-align:center;font-size:0.8rem;">eCourts नोटीस किंवा केस पेपरवरील QR कोड स्कॅन करा किंवा 16-अंकी CNR टाका.</div>`;
+      return;
+    }
+    const normQ = q.replace(/[^a-z0-9]/g, "");
+    const hits = cases.filter((c) => {
+      const cnr = String(c.cnr || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const hay = `${c.borrowerName || ""} ${c.caseNo || ""} ${c.cnr || ""} ${c.courtName || ""}`.toLowerCase();
+      return (normQ && cnr.includes(normQ)) || hay.includes(q);
+    });
+
+    if (hits.length) {
+      resEl.innerHTML = hits.slice(0, 8).map((c) => `
+        <div class="card-box" style="padding:10px;margin-bottom:6px;border-left:3px solid #34d399;">
+          <div class="row-between" style="gap:6px;">
+            <strong>${esc(c.borrowerName)}</strong>
+            <span class="badge ${isCaseClosedOrWithdrawn(c) ? "" : "paid"}">${esc(c.stage || "चालू")}</span>
+          </div>
+          <div class="muted" style="font-size:0.76rem;margin:3px 0;">CNR: <strong>${esc(c.cnr || "-")}</strong> • केस क्र: ${esc(c.caseNo || "-")}</div>
+          <div class="muted" style="font-size:0.76rem;margin-bottom:6px;">🏛️ ${esc(c.courtName || "-")} • 📅 ${esc(c.nextHearingDate ? fmtDateShort(c.nextHearingDate) : "तारीख प्रलंबित")} • 💰 ${esc(money(getEffectivePrincipal(c)))}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${!isCaseClosedOrWithdrawn(c) ? `<button type="button" class="xs primary" data-qr-voice="${esc(c.id)}">🎙️ सुनावणी नोंद</button>` : ""}
+            <button type="button" class="xs" data-qr-tl="${esc(c.id)}">🕒 टाईमलाईन</button>
+            ${c.cnr ? `<button type="button" class="xs" data-qr-copy="${esc(c.cnr)}">📋 CNR कॉपी</button>` : ""}
+          </div>
+        </div>`).join("");
+
+      resEl.querySelectorAll("[data-qr-voice]").forEach((b) => b.addEventListener("click", () => {
+        const cid = b.getAttribute("data-qr-voice") || "";
+        stopCamera();
+        closeModal("vcpCnrQrModal");
+        void openVoiceHearingNoteModal(cases, cid, onUpdated);
+      }));
+      resEl.querySelectorAll("[data-qr-tl]").forEach((b) => b.addEventListener("click", () => {
+        const cid = b.getAttribute("data-qr-tl") || "";
+        stopCamera();
+        closeModal("vcpCnrQrModal");
+        void openCaseTimelineModal(cases, cid);
+      }));
+      resEl.querySelectorAll("[data-qr-copy]").forEach((b) => b.addEventListener("click", async () => {
+        const val = b.getAttribute("data-qr-copy") || "";
+        try { await navigator.clipboard.writeText(val); showToast(`📋 CNR कॉपी झाले: ${val}`, "ok"); } catch {}
+      }));
+    } else {
+      resEl.innerHTML = `
+        <div class="card-box" style="padding:12px;text-align:center;">
+          <div style="font-weight:700;margin-bottom:4px;">तुमच्या यादीत ही केस सापडली नाही</div>
+          <div class="muted" style="font-size:0.78rem;margin-bottom:8px;">शोधलेले मूल्य: <strong>${esc(extracted)}</strong></div>
+          <div style="display:flex;gap:6px;justify-content:center;">
+            <button type="button" id="qrCopyMissing" class="xs">📋 कॉपी करा</button>
+            <button type="button" id="qrOpenEc" class="xs primary">🌐 eCourts वर तपासा</button>
+          </div>
+        </div>`;
+      resEl.querySelector("#qrCopyMissing")?.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(extracted); showToast("📋 कॉपी झाले!", "ok"); } catch {}
+      });
+      resEl.querySelector("#qrOpenEc")?.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(extracted); } catch {}
+        window.open("https://services.ecourts.gov.in/ecourtindia_v6/", "_blank", "noopener");
+      });
+    }
+  };
+
+  renderMatches(inp.value);
+  inp.addEventListener("input", () => renderMatches(inp.value));
+
+  document.getElementById("qrPasteBtn")?.addEventListener("click", async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt) {
+        inp.value = extractCnr(txt);
+        renderMatches(inp.value);
+        showToast("📋 मजकूर पेस्ट केला!", "ok");
+      }
+    } catch {
+      showToast("क्लिपबोर्ड परवानगी नाही — थेट बॉक्समध्ये पेस्ट करा.", "err");
+    }
+  });
+
+  document.getElementById("qrEcourtsBtn")?.addEventListener("click", async () => {
+    const val = extractCnr(inp.value);
+    if (val) { try { await navigator.clipboard.writeText(val); showToast("📋 CNR कॉपी केले — eCourts वर पेस्ट करा", "ok"); } catch {} }
+    window.open("https://services.ecourts.gov.in/ecourtindia_v6/", "_blank", "noopener");
+  });
+
+  document.getElementById("qrCamBtn")?.addEventListener("click", async () => {
+    if (scanning) { stopCamera(); stEl.textContent = "कॅमेरा बंद केला."; return; }
+    const BD = (window as any).BarcodeDetector;
+    if (!BD) {
+      stEl.textContent = "या ब्राउझरमध्ये थेट QR कॅमेरा सपोर्ट नाही. Chrome/Samsung Browser वापरा किंवा वर CNR पेस्ट करा.";
+      showToast("QR कॅमेरा उपलब्ध नाही — CNR टाईप/पेस्ट करा.", "err");
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const vid = document.getElementById("qrVideoEl") as HTMLVideoElement;
+      vid.srcObject = stream;
+      vid.style.display = "block";
+      await vid.play();
+      scanning = true;
+      (document.getElementById("qrCamBtn") as HTMLButtonElement).textContent = "⏹️ कॅमेरा बंद करा";
+      stEl.textContent = "📷 QR कोड कॅमेऱ्यासमोर धरा...";
+      const detector = new BD({ formats: ["qr_code", "code_128", "code_39"] });
+      const loop = async () => {
+        if (!scanning) return;
+        try {
+          const codes = await detector.detect(vid);
+          if (codes?.length) {
+            const raw = String(codes[0].rawValue || "").trim();
+            if (raw) {
+              const cnr = extractCnr(raw);
+              inp.value = cnr;
+              stopCamera();
+              stEl.textContent = `✅ स्कॅन यशस्वी: ${cnr}`;
+              showToast(`✅ QR स्कॅन झाले: ${cnr}`, "ok");
+              renderMatches(cnr);
+              return;
+            }
+          }
+        } catch {}
+        rafId = requestAnimationFrame(() => void loop());
+      };
+      void loop();
+    } catch {
+      stopCamera();
+      stEl.textContent = "कॅमेरा सुरू करता आला नाही (ब्राउझरला कॅमेरा परवानगी द्या).";
+      showToast("कॅमेरा परवानगी नाकारली किंवा उपलब्ध नाही.", "err");
+    }
+  });
+}
+
+// ===== 6. Maharashtra Court Fee & Limitation Auto-Calculator (NEW Phase 3) =====
+function calcMaharashtraCourtFee(amount: number): number {
+  const amt = Math.max(0, Math.floor(amount));
+  if (amt <= 0) return 0;
+  if (amt <= 1000) return 200;
+  if (amt <= 5000) return 200 + Math.ceil((amt - 1000) / 100) * 12;
+  if (amt <= 10000) return 680 + Math.ceil((amt - 5000) / 100) * 15;
+  if (amt <= 20000) return 1430 + Math.ceil((amt - 10000) / 500) * 75;
+  if (amt <= 30000) return 2930 + Math.ceil((amt - 20000) / 1000) * 100;
+  if (amt <= 50000) return 3930 + Math.ceil((amt - 30000) / 2000) * 100;
+  if (amt <= 100000) return 4930 + Math.ceil((amt - 50000) / 5000) * 150;
+  if (amt <= 1100000) return 6430 + Math.ceil((amt - 100000) / 10000) * 200;
+  return Math.min(300000, 26430 + Math.ceil((amt - 1100000) / 100000) * 1200);
+}
+
+export function openCourtFeeLimitationModal(): void {
+  let tab: "fee" | "limit" = "fee";
+  const todayIso = getIstTodayIso(0);
+
+  openTitledModal("vcpCalcModal", "🧮 महाराष्ट्र कोर्ट फी व मुदत कॅल्क्युलेटर", `
+    <div style="display:flex;gap:8px;margin-bottom:10px;">
+      <button type="button" id="calcTabFee" class="primary sm" style="flex:1;">💰 कोर्ट फी (MH)</button>
+      <button type="button" id="calcTabLim" class="sm" style="flex:1;">⏳ मुदत (Limitation)</button>
+    </div>
+    <div id="calcBody"></div>
+  `);
+
+  const render = () => {
+    const body = document.getElementById("calcBody");
+    const bFee = document.getElementById("calcTabFee");
+    const bLim = document.getElementById("calcTabLim");
+    if (!body) return;
+    bFee?.classList.toggle("primary", tab === "fee");
+    bLim?.classList.toggle("primary", tab === "limit");
+
+    if (tab === "fee") {
+      body.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="field">
+            <label>⚖️ दाव्याचा प्रकार</label>
+            <select id="cfType">
+              <option value="civil">दिवाणी वसुली दावा / Order 37 (Ad Valorem)</option>
+              <option value="ni138">चेक बाऊन्स (NI Act कलम 138)</option>
+              <option value="darkhast">दरखास्त / Execution (Darkhast)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>💰 दावा / चेक रक्कम (₹)</label>
+            <input type="number" id="cfAmt" value="100000" min="0" step="1000" placeholder="उदा. 250000" />
+          </div>
+          <div id="cfOut" class="card-box" style="padding:12px;"></div>
+          <div class="muted" style="font-size:0.72rem;line-height:1.45;">
+            ℹ️ Maharashtra Court-fees Act, 1959 (Schedule I, Article 1; कमाल ₹3,00,000) नुसार अंदाजित फी. दाखल करण्यापूर्वी कोर्ट रजिस्ट्री / वकिलांकडून अचूक पडताळणी करा.
+          </div>
+        </div>`;
+
+      const updateFee = () => {
+        const typ = (document.getElementById("cfType") as HTMLSelectElement)?.value || "civil";
+        const amt = Number((document.getElementById("cfAmt") as HTMLInputElement)?.value || 0);
+        const out = document.getElementById("cfOut");
+        if (!out) return;
+        if (typ === "ni138") {
+          out.innerHTML = `
+            <div style="font-size:0.84rem;font-weight:700;color:#34d399;margin-bottom:4px;">चेक बाऊन्स (NI 138) — Ad Valorem फी लागत नाही</div>
+            <div style="font-size:0.8rem;line-height:1.5;">फौजदारी तक्रार असल्याने रकमेनुसार मोठी कोर्ट फी नसते. फक्त नाममात्र स्टॅम्प / प्रोसेस फी (साधारण ₹200 ते ₹500 + वकालातनामा) लागते.</div>`;
+        } else if (typ === "darkhast") {
+          out.innerHTML = `
+            <div style="font-size:0.84rem;font-weight:700;color:#38bdf8;margin-bottom:4px;">दरखास्त (Execution) — नवीन Ad Valorem फी नाही</div>
+            <div style="font-size:0.8rem;line-height:1.5;">मूळ दाव्यात कोर्ट फी भरलेली असल्याने दरखास्तीला पुन्हा टक्केवारीने फी लागत नाही. फक्त नाममात्र अर्जाची स्टॅम्प फी व बेलिफ/समन्स भत्ता लागतो.</div>`;
+        } else {
+          const fee = calcMaharashtraCourtFee(amt);
+          const pct = amt > 0 ? ((fee / amt) * 100).toFixed(2) : "0.00";
+          out.innerHTML = `
+            <div class="muted" style="font-size:0.76rem;">अंदाजित महाराष्ट्र कोर्ट फी (Schedule I, Art. 1)</div>
+            <div style="font-size:1.45rem;font-weight:800;color:#60a5fa;margin:4px 0;">${esc(formatPaiseInr(toPaise(fee)))} <span class="muted" style="font-size:0.78rem;">(${pct}%)</span></div>
+            <div style="border-top:1px solid var(--border);margin-top:8px;padding-top:8px;font-size:0.78rem;line-height:1.55;">
+              <div>✅ <strong>लोकअदालत / तडजोड (कलम 43):</strong> 100% रिफंड = <strong>${esc(formatPaiseInr(toPaise(fee)))}</strong></div>
+              <div>✅ <strong>सुनावणीपूर्वी माघार:</strong> 50% रिफंड = <strong>${esc(formatPaiseInr(toPaise(Math.round(fee / 2))))}</strong></div>
+            </div>`;
+        }
+      };
+      updateFee();
+      document.getElementById("cfType")?.addEventListener("change", updateFee);
+      document.getElementById("cfAmt")?.addEventListener("input", updateFee);
+    } else {
+      body.innerHTML = `
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div class="field">
+            <label>📌 कायदेशीर प्रकरण निवडा</label>
+            <select id="lmType">
+              <option value="ni_notice">NI 138 — चेक बाऊन्सपासून डिमांड नोटीस (30 दिवस)</option>
+              <option value="ni_file">NI 138 — नोटीस मिळाल्यापासून केस दाखल (15 + 30 दिवस)</option>
+              <option value="money_suit">दिवाणी वसुली / वचनचिठ्ठी दावा (3 वर्षे)</option>
+              <option value="darkhast">डिक्री अंमलबजावणी / Darkhast (12 वर्षे)</option>
+              <option value="appeal_dc">जिल्हा न्यायालय दिवाणी अपील (30 दिवस)</option>
+              <option value="appeal_hc">उच्च न्यायालय (High Court) अपील (90 दिवस)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>📅 मूळ तारीख (बाऊन्स / नोटीस / डिक्री तारीख)</label>
+            <input type="date" id="lmDate" value="${todayIso}" />
+          </div>
+          <div id="lmOut" class="card-box" style="padding:12px;"></div>
+        </div>`;
+
+      const updateLim = () => {
+        const typ = (document.getElementById("lmType") as HTMLSelectElement)?.value || "ni_notice";
+        const base = (document.getElementById("lmDate") as HTMLInputElement)?.value || todayIso;
+        const out = document.getElementById("lmOut");
+        if (!out || !base) return;
+        let deadline = base;
+        let extra = "";
+        let ref = "";
+        if (typ === "ni_notice") {
+          deadline = addDaysIso(base, 30);
+          ref = "NI Act कलम 138(b)";
+          extra = "बँक रिटर्न मेमो मिळाल्यापासून 30 दिवसांच्या आत RPAD ने लेखी डिमांड नोटीस पाठवणे आवश्यक.";
+        } else if (typ === "ni_file") {
+          const payEnd = addDaysIso(base, 15);
+          deadline = addDaysIso(base, 45);
+          ref = "NI Act कलम 138(c) व 142(1)(b)";
+          extra = `आरोपीची 15 दिवसांची पेमेंट मुदत: ${fmtDateShort(payEnd)}. त्यानंतर 30 दिवसांत (एकूण 45 दिवसांत) कोर्टात तक्रार दाखल करा.`;
+        } else if (typ === "money_suit") {
+          deadline = addYearsIso(base, 3);
+          ref = "Limitation Act 1963 — Article 19 ते 35";
+          extra = "रक्कम देय झाल्याच्या तारखेपासून (किंवा लेखी कबुली / शेवटच्या हप्त्यापासून) 3 वर्षे.";
+        } else if (typ === "darkhast") {
+          deadline = addYearsIso(base, 12);
+          const o21 = addYearsIso(base, 2);
+          ref = "Limitation Act Article 136";
+          extra = `2 वर्षांनंतर (${fmtDateShort(o21)} नंतर) दरखास्त दाखल केल्यास CPC Order 21 Rule 22 नोटीस आवश्यक.`;
+        } else if (typ === "appeal_dc") {
+          deadline = addDaysIso(base, 30);
+          ref = "Limitation Act Article 116(b)";
+          extra = "निकालाच्या प्रमाणित प्रतीसाठी लागलेले दिवस (Copying days) वगळले जातात.";
+        } else {
+          deadline = addDaysIso(base, 90);
+          ref = "Limitation Act Article 116(a)";
+          extra = "उच्च न्यायालयात अपील करण्यासाठी 90 दिवसांची मुदत (प्रमाणित प्रत दिवस वगळून).";
+        }
+        const left = diffDaysFromToday(deadline);
+        const statusHtml = left === null ? ""
+          : left < 0 ? `<span class="badge pending" style="color:#ef4444;border-color:#ef4444;">⚠️ मुदत ${Math.abs(left)} दिवस उलटली</span>`
+          : left <= 15 ? `<span class="badge pending">⏳ फक्त ${left} दिवस बाकी</span>`
+          : `<span class="badge paid">✅ ${left} दिवस शिल्लक</span>`;
+
+        out.innerHTML = `
+          <div class="row-between" style="margin-bottom:6px;">
+            <span class="muted" style="font-size:0.76rem;">अंतिम मुदत तारीख</span>
+            ${statusHtml}
+          </div>
+          <div style="font-size:1.35rem;font-weight:800;color:var(--accent);margin-bottom:6px;">📅 ${esc(fmtDateShort(deadline))}</div>
+          <div class="muted" style="font-size:0.75rem;margin-bottom:4px;"><strong>कायदा संदर्भ:</strong> ${esc(ref)}</div>
+          <div style="font-size:0.8rem;line-height:1.5;">${esc(extra)}</div>`;
+      };
+      updateLim();
+      document.getElementById("lmType")?.addEventListener("change", updateLim);
+      document.getElementById("lmDate")?.addEventListener("input", updateLim);
+    }
+  };
+
+  render();
+  document.getElementById("calcTabFee")?.addEventListener("click", () => { tab = "fee"; render(); });
+  document.getElementById("calcTabLim")?.addEventListener("click", () => { tab = "limit"; render(); });
+}
+
+// ===== 7. Today Board & Advocate/Court-Wise Daily Cause List =====
 export async function openCauseListProModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -611,6 +974,7 @@ export async function openCauseListProModal(preloaded?: CourtCase[]): Promise<vo
   });
 }
 
+// ===== 8. Advocate, Judge & Opposing Lawyer Directory =====
 export async function openAdvocateDirectoryModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
@@ -691,13 +1055,14 @@ export async function openAdvocateDirectoryModal(preloaded?: CourtCase[]): Promi
   document.getElementById("dirTabJudge")?.addEventListener("click", () => { tab = "judge"; render(inp.value); });
 }
 
-export async function openCaseTimelineModal(preloaded?: CourtCase[]): Promise<void> {
+// ===== 9. Chronological Case Timeline & Hearing History =====
+export async function openCaseTimelineModal(preloaded?: CourtCase[], preselectCaseId?: string): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
   const cases = preloaded || await listCourtCases(uid);
   if (!cases.length) { showToast("कोणतीही केस उपलब्ध नाही.", "err"); return; }
 
-  const opts = cases.map((c) => `<option value="${esc(c.id)}">${esc(c.borrowerName)} (${esc(c.caseNo || c.cnr || "-")})</option>`).join("");
+  const opts = cases.map((c) => `<option value="${esc(c.id)}" ${c.id === preselectCaseId ? "selected" : ""}>${esc(c.borrowerName)} (${esc(c.caseNo || c.cnr || "-")})</option>`).join("");
   openTitledModal("vcpTimelineModal", "🕒 केस टाईमलाईन व संपूर्ण इतिहास", `
     <select id="tlCaseSel" style="width:100%;margin-bottom:8px;">${opts}</select>
     <div style="display:flex;gap:8px;margin-bottom:10px;">
@@ -760,9 +1125,13 @@ export async function openCaseTimelineModal(preloaded?: CourtCase[]): Promise<vo
   });
 }
 
+// ===== 10. Offline Legal Ready Reckoner (Bare Acts + BNS / BNSS / BSA 2023) =====
 const LEGAL_SECTIONS = [
   { cat: "NI Act 1881", title: "कलम 138 — चेक बाऊन्स मुदत", body: "1) चेक बाऊन्स झाल्यापासून 30 दिवसांच्या आत लेखी डिमांड नोटीस पाठवणे आवश्यक.\n2) नोटीस मिळाल्यापासून आरोपीला पैसे भरण्यासाठी 15 दिवसांची मुदत.\n3) 15 दिवस संपल्यापासून पुढील 30 दिवसांत मॅजिस्ट्रेट कोर्टात केस दाखल करणे." },
   { cat: "NI Act 1881", title: "कलम 143A व 148 — अंतरिम भरपाई (20%)", body: "कलम 143A: ट्रायल सुरू असताना कोर्ट आरोपीला चेक रकमेच्या 20% पर्यंत अंतरिम भरपाई (60 दिवसांत) देण्याचा आदेश देऊ शकते.\nकलम 148: अपीलात किमान 20% रक्कम जमा करणे बंधनकारक." },
+  { cat: "BNS 2023 (जुना IPC)", title: "आर्थिक फसवणूक व बनावटगिरी कलम तुलना", body: "• फसवणूक (Cheating): IPC 420 ➔ BNS कलम 318(4)\n• गुन्हेगारी विश्वासघात: IPC 406 ➔ BNS कलम 316(2)\n• बनावट कागदपत्रे (Forgery): IPC 467 / 468 / 471 ➔ BNS कलम 338 / 336(3) / 340(2)\n• गुन्हेगारी धमकी: IPC 506 ➔ BNS कलम 351(2)" },
+  { cat: "BNSS 2023 (जुना CrPC)", title: "खाजगी तक्रार, समन्स व अपील तुलना", body: "• खाजगी तक्रार तपासणी: CrPC 200 ➔ BNSS कलम 223 (दखल घेण्यापूर्वी आरोपीला सुनावणीची संधी)\n• समन्स व वॉरंट: CrPC 61–70 ➔ BNSS कलम 63–72 (ई-मेल/व्हॉट्सॲपद्वारे इलेक्ट्रॉनिक समन्स वैध)\n• समन्स ट्रायल: CrPC 251–259 ➔ BNSS कलम 274–282\n• शिक्षेविरुद्ध अपील: CrPC 374 ➔ BNSS कलम 415" },
+  { cat: "BSA 2023 (पुरावा कायदा)", title: "कलम 63 (जुना Sec 65B) — इलेक्ट्रॉनिक पुरावा", body: "WhatsApp चॅट, कॉल रेकॉर्डिंग, UPI स्क्रीनशॉट, बँक PDF स्टेटमेंट किंवा SMS कोर्टात पुरावा म्हणून सादर करताना भारतीय साक्ष अधिनियम (BSA) 2023 च्या कलम 63 नुसार स्वाक्षरीकृत प्रमाणपत्र (Certificate) जोडणे बंधनकारक आहे." },
   { cat: "CPC 1908", title: "Order 37 — Summary Suit (त्वरित वसुली दावा)", body: "चेक, प्रॉमिसरी नोट (वचनचिठ्ठी), बिल ऑफ एक्सचेंज किंवा लेखी करारावर आधारित निश्चित रकमेच्या वसुलीसाठी. प्रतिवादीला समन्स मिळाल्यापासून 10 दिवसांत हजर राहावे लागते; ठोस कारण नसेल तर त्वरित डिक्री मिळते." },
   { cat: "CPC 1908", title: "कलम 60 — पगार जप्ती नियम (Salary Attachment)", body: "डिक्री वसुलीसाठी पगार जप्त करताना पहिल्या ₹1,000 + उर्वरित पगाराचा 2/3 भाग जप्तीतून मुक्त असतो; म्हणजेच (निव्वळ पगार - ₹1,000) च्या 1/3 भागापर्यंतच जप्ती होऊ शकते (जास्तीत जास्त 24 महिने)." },
   { cat: "Limitation Act", title: "दावा व दरखास्त मुदत (Limitation)", body: "साधा पैशाचा / वचनचिठ्ठीचा दावा (Money Suit): देय तारखेपासून 3 वर्षे.\nडिक्री अंमलबजावणी (Darkhast / Execution): डिक्री तारखेपासून 12 वर्षे (Article 136)." },
@@ -782,8 +1151,8 @@ export function openLegalReadyReckonerModal(): void {
       </div>`).join("") || `<div class="muted" style="text-align:center;padding:16px;">संदर्भ सापडला नाही.</div>`;
   };
 
-  openTitledModal("vcpLegalRefModal", "📚 ऑफलाइन कायदेशीर संदर्भ (Bare Acts)", `
-    <input id="vcpLegalSearch" placeholder="कलम शोधा (उदा. 138, Order 37, Darkhast, Sec 60...)" style="width:100%;margin-bottom:10px;" />
+  openTitledModal("vcpLegalRefModal", "📚 ऑफलाइन कायदेशीर संदर्भ (Bare Acts + BNS/BNSS)", `
+    <input id="vcpLegalSearch" placeholder="कलम शोधा (उदा. 138, BNS 318, BNSS 223, BSA 63, Order 37...)" style="width:100%;margin-bottom:10px;" />
     <div id="vcpLegalList" style="max-height:60vh;overflow:auto;">${render()}</div>
   `);
   document.getElementById("vcpLegalSearch")?.addEventListener("input", (ev) => {
@@ -792,7 +1161,8 @@ export function openLegalReadyReckonerModal(): void {
   });
 }
 
-export async function openPortfolioAnalyticsModal(preloaded?: CourtCase[]): Promise<void> {
+// ===== 11. Visual Portfolio Analytics & 90+ Day Stuck-Case Detector =====
+export async function openPortfolioAnalyticsModal(preloaded?: CourtCase[], onUpdated?: () => void): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
   const cases = preloaded || await listCourtCases(uid);
@@ -800,46 +1170,130 @@ export async function openPortfolioAnalyticsModal(preloaded?: CourtCase[]): Prom
   let totalClaim = 0; let totalRec = 0; let totalAdv = 0; let totalBailiff = 0; let totalOther = 0;
   let activeCount = 0; let closedCount = 0;
   const byType = new Map<string, { count: number; claim: number; rec: number }>();
+  const byStage = new Map<string, number>();
+  const stuckCases: Array<{ c: CourtCase; reason: string; days: number }> = [];
 
   for (const c of cases) {
     const claim = getEffectivePrincipal(c);
     const rec = getCaseRecoveryAmt(c);
     const fees = getCaseFees(c);
-    if (!isCaseClosedOrWithdrawn(c)) totalClaim += claim;
+    const closed = isCaseClosedOrWithdrawn(c);
+    if (!closed) totalClaim += claim;
     totalRec += rec;
     totalAdv += fees.adv;
     totalBailiff += fees.bSum + fees.bDec;
     totalOther += fees.otherExp;
-    if (isCaseClosedOrWithdrawn(c)) closedCount++; else activeCount++;
+    if (closed) {
+      closedCount++;
+    } else {
+      activeCount++;
+      const stg = String(c.stage || "अनिश्चित").trim();
+      byStage.set(stg, (byStage.get(stg) || 0) + 1);
+
+      const nextDiff = diffDaysFromToday(c.nextHearingDate || "");
+      const latestHist = (c.hearings || []).map((h) => h.date || "").filter(Boolean).sort().pop() || c.filingDate || "";
+      const lastDiff = diffDaysFromToday(latestHist);
+      if (nextDiff !== null && nextDiff <= -30) {
+        stuckCases.push({ c, reason: `सुनावणी तारीख ${Math.abs(nextDiff)} दिवसांपासून जुनी`, days: Math.abs(nextDiff) });
+      } else if (lastDiff !== null && lastDiff <= -90) {
+        stuckCases.push({ c, reason: `${Math.abs(lastDiff)} दिवसांपासून नवीन नोंद नाही`, days: Math.abs(lastDiff) });
+      } else if (!c.nextHearingDate) {
+        stuckCases.push({ c, reason: "पुढील सुनावणी तारीख रिकामी", days: 999 });
+      }
+    }
     const label = CASE_TYPE_LABELS[c.caseType as keyof typeof CASE_TYPE_LABELS] || String(c.caseType || "इतर");
     const cur = byType.get(label) || { count: 0, claim: 0, rec: 0 };
     cur.count++; cur.claim += claim; cur.rec += rec;
     byType.set(label, cur);
   }
 
+  stuckCases.sort((a, b) => b.days - a.days);
   const totalExp = totalAdv + totalBailiff + totalOther;
   const netBalance = Math.max(0, totalClaim - totalRec);
+  const denom = totalClaim + totalRec;
+  const recPct = denom > 0 ? Math.min(100, Math.round((totalRec / denom) * 100)) : 0;
 
-  const typeRows = Array.from(byType.entries()).sort((a, b) => b[1].count - a[1].count).map(([k, v]) => `
-    <div class="row-between" style="padding:6px 0;border-top:1px solid var(--border);font-size:0.83rem;">
-      <div><strong>${esc(k)}</strong> <span class="muted">(${v.count})</span></div>
-      <div>${esc(money(v.claim))}</div>
-    </div>`).join("");
+  const maxStage = Math.max(1, ...Array.from(byStage.values()));
+  const stageBars = Array.from(byStage.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 7)
+    .map(([stg, cnt]) => {
+      const w = Math.max(8, Math.round((cnt / maxStage) * 100));
+      return `
+        <div style="margin-bottom:6px;">
+          <div class="row-between" style="font-size:0.76rem;margin-bottom:2px;"><span>${esc(stg)}</span><strong>${cnt}</strong></div>
+          <div style="height:7px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+            <div style="height:100%;width:${w}%;border-radius:999px;background:linear-gradient(90deg,#3b82f6,#38bdf8);"></div>
+          </div>
+        </div>`;
+    }).join("");
 
-  openTitledModal("vcpAnalyticsModal", "📊 पोर्टफोलिओ व कायदेशीर खर्च Analytics", `
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
-      <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">एकूण केसेस</div><div style="font-size:1.1rem;font-weight:700;">${cases.length} <span class="muted" style="font-size:0.75rem;">(${activeCount} सुरू / ${closedCount} बंद)</span></div></div>
-      <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">एकूण दावा (Claim)</div><div style="font-size:1.1rem;font-weight:700;color:#60a5fa;">${esc(money(totalClaim))}</div></div>
-      <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">एकूण वसुली (Recovery)</div><div style="font-size:1.1rem;font-weight:700;color:#34d399;">${esc(money(totalRec))}</div></div>
-      <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">येणे शिल्लक</div><div style="font-size:1.1rem;font-weight:700;color:#fbbf24;">${esc(money(netBalance))}</div></div>
-    </div>
-    <div class="card-box" style="padding:10px;margin-bottom:10px;">
-      <h4 style="margin:0 0 6px;">💸 एकूण कायदेशीर खर्च: ${esc(money(totalExp))}</h4>
-      <div class="muted" style="font-size:0.8rem;">वकील फी: <strong>${esc(money(totalAdv))}</strong> • बेलिफ खर्च: <strong>${esc(money(totalBailiff))}</strong> • इतर खर्च: <strong>${esc(money(totalOther))}</strong></div>
-    </div>
-    <div class="card-box" style="padding:10px;">
-      <h4 style="margin:0 0 6px;">⚖️ केस प्रकारानुसार विभागणी</h4>
-      ${typeRows || `<div class="muted">डेटा उपलब्ध नाही.</div>`}
+  const maxTypeClaim = Math.max(1, ...Array.from(byType.values()).map((v) => v.claim));
+  const typeRows = Array.from(byType.entries()).sort((a, b) => b[1].claim - a[1].claim).map(([k, v]) => {
+    const w = Math.max(6, Math.round((v.claim / maxTypeClaim) * 100));
+    return `
+      <div style="padding:6px 0;border-top:1px solid var(--border);font-size:0.81rem;">
+        <div class="row-between"><span><strong>${esc(k)}</strong> <span class="muted">(${v.count})</span></span><span>${esc(money(v.claim))}</span></div>
+        <div style="height:5px;border-radius:999px;background:rgba(148,163,184,0.15);margin-top:4px;overflow:hidden;">
+          <div style="height:100%;width:${w}%;border-radius:999px;background:#60a5fa;"></div>
+        </div>
+      </div>`;
+  }).join("");
+
+  const stuckHtml = stuckCases.length
+    ? stuckCases.slice(0, 12).map((s) => `
+        <div style="padding:7px 0;border-top:1px solid var(--border);font-size:0.8rem;">
+          <div class="row-between" style="gap:6px;">
+            <strong>${esc(s.c.borrowerName)}</strong>
+            <button type="button" class="xs primary" data-an-voice="${esc(s.c.id)}">🎙️ अपडेट</button>
+          </div>
+          <div class="muted" style="font-size:0.73rem;">${esc(s.reason)} • ${esc(s.c.stage || "-")} • ${esc(s.c.courtName || "-")}</div>
+        </div>`).join("")
+    : `<div class="muted" style="font-size:0.8rem;padding:8px 0;">🎉 एकही अडकलेली केस नाही — सर्व केसेस अद्ययावत आहेत!</div>`;
+
+  openTitledModal("vcpAnalyticsModal", "📊 व्हिज्युअल Analytics व अडकलेल्या केसेस", `
+    <div style="max-height:70vh;overflow:auto;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+        <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">एकूण केसेस</div><div style="font-size:1.1rem;font-weight:700;">${cases.length} <span class="muted" style="font-size:0.75rem;">(${activeCount} सुरू / ${closedCount} बंद)</span></div></div>
+        <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">चालू दावा (Claim)</div><div style="font-size:1.1rem;font-weight:700;color:#60a5fa;">${esc(money(totalClaim))}</div></div>
+        <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">एकूण वसुली (Recovery)</div><div style="font-size:1.1rem;font-weight:700;color:#34d399;">${esc(money(totalRec))}</div></div>
+        <div class="card-box" style="padding:10px;"><div class="muted" style="font-size:0.75rem;">येणे शिल्लक</div><div style="font-size:1.1rem;font-weight:700;color:#fbbf24;">${esc(money(netBalance))}</div></div>
+      </div>
+
+      <div class="card-box" style="padding:10px;margin-bottom:10px;">
+        <div class="row-between" style="font-size:0.8rem;margin-bottom:5px;"><strong>📈 वसुली प्रगती (Recovery Ratio)</strong><strong style="color:#34d399;">${recPct}%</strong></div>
+        <div style="height:10px;border-radius:999px;background:rgba(148,163,184,0.18);overflow:hidden;">
+          <div style="height:100%;width:${recPct}%;border-radius:999px;background:linear-gradient(90deg,#10b981,#34d399);"></div>
+        </div>
+        <div class="muted" style="font-size:0.74rem;margin-top:6px;">💸 एकूण खर्च: <strong>${esc(money(totalExp))}</strong> (वकील: ${esc(money(totalAdv))} • बेलिफ: ${esc(money(totalBailiff))} • इतर: ${esc(money(totalOther))})</div>
+      </div>
+
+      <div class="card-box" style="padding:10px;margin-bottom:10px;border-left:3px solid ${stuckCases.length ? "#ef4444" : "#34d399"};">
+        <div class="row-between" style="margin-bottom:4px;">
+          <h4 style="margin:0;font-size:0.88rem;">🚨 अडकलेल्या केसेस (Stuck-Case Detector)</h4>
+          <span class="badge ${stuckCases.length ? "pending" : "paid"}">${stuckCases.length} केसेस</span>
+        </div>
+        <div class="muted" style="font-size:0.72rem;margin-bottom:4px;">90+ दिवस प्रगती नसलेल्या किंवा 30+ दिवस तारीख जुनी असलेल्या चालू केसेस</div>
+        ${stuckHtml}
+      </div>
+
+      <div class="card-box" style="padding:10px;margin-bottom:10px;">
+        <h4 style="margin:0 0 8px;font-size:0.88rem;">📌 स्टेजनुसार चालू केसेस चार्ट</h4>
+        ${stageBars || `<div class="muted">चालू केसेस नाहीत.</div>`}
+      </div>
+
+      <div class="card-box" style="padding:10px;">
+        <h4 style="margin:0 0 6px;font-size:0.88rem;">⚖️ केस प्रकारानुसार दावा चार्ट</h4>
+        ${typeRows || `<div class="muted">डेटा उपलब्ध नाही.</div>`}
+      </div>
     </div>
   `);
+
+  document.getElementById("vcpAnalyticsModal")?.querySelectorAll("[data-an-voice]").forEach((b) => {
+    b.addEventListener("click", () => {
+      const cid = b.getAttribute("data-an-voice") || "";
+      closeModal("vcpAnalyticsModal");
+      void openVoiceHearingNoteModal(cases, cid, onUpdated);
+    });
+  });
 }

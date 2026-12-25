@@ -28,6 +28,45 @@
       "purpose": "maskable"
     }
   ],
+  "shortcuts": [
+    {
+      "name": "मासिक सुनावणी कॅलेंडर",
+      "short_name": "Calendar",
+      "description": "महिन्यातील सर्व सुनावण्या एका क्लिकवर पहा",
+      "url": "./index.html?action=calendar",
+      "icons": [{ "src": "./icon-192.png?v=2.0.3", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "बोलून सुनावणी नोंद",
+      "short_name": "Voice Note",
+      "description": "मराठी/इंग्रजी बोलून सुनावणी ऑर्डर सेव्ह करा",
+      "url": "./index.html?action=voice",
+      "icons": [{ "src": "./icon-192.png?v=2.0.3", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "CNR QR स्कॅनर",
+      "short_name": "CNR QR",
+      "description": "कॅमेऱ्याने eCourts QR स्कॅन करून केस शोधा",
+      "url": "./index.html?action=qr",
+      "icons": [{ "src": "./icon-192.png?v=2.0.3", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Backup Vault Pro",
+      "short_name": "Backup",
+      "description": "AES-256 एन्क्रिप्टेड बॅकअप व रिस्टोअर",
+      "url": "./index.html?action=vault",
+      "icons": [{ "src": "./icon-192.png?v=2.0.3", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
   "id": "./",
   "lang": "mr-IN"
 }
