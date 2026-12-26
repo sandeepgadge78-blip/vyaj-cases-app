@@ -250,8 +250,8 @@ async function compressImageFile(file: File): Promise<string> {
   });
 }
 
-function parseDatesFromOcr(text: string): {
-  text = normalizeBilingualText(text); validFrom?: string; validTo?: string } {
+function parseDatesFromOcr(text: string): { validFrom?: string; validTo?: string } {
+  text = normalizeBilingualText(text);
   const found: string[] = [];
   const rx = /\b(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\d{2})\b/g;
   let m: RegExpExecArray | null;
