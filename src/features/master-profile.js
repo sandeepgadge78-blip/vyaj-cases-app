@@ -144,17 +144,9 @@ export function shareDigitalVisitingCard(override) {
         showToast("आधी तुमचं नाव, कंपनी व मोबाईल प्रोफाइलमध्ये सेव्ह करा.", "err");
         return;
     }
-    const lines = [
-        `*${p.companyName || p.appName || "Legal Office"}*`,
-        p.tagline ? `_${p.tagline}_` : "",
-        p.ownerNameEn || p.ownerNameMr ? `👤 ${[p.ownerNameEn, p.ownerNameMr].filter(Boolean).join(" / ")}${p.designation ? ` (${p.designation})` : ""}` : "",
-        p.licenseNumbers ? `🪪 परवाना क्र.: ${p.licenseNumbers}` : "",
-        p.mobile ? `📞 मोबाईल: ${p.mobile}${p.altMobile ? ` / ${p.altMobile}` : ""}` : "",
-        p.email ? `✉️ ईमेल: ${p.email}` : "",
-        p.officeAddress ? `📍 पत्ता: ${p.officeAddress}${p.cityPin ? `, ${p.cityPin}` : ""}` : "",
-        p.defaultCourtName ? `⚖️ मुख्य कोर्ट: ${p.defaultCourtName}` : ""
-    ].filter(Boolean);
-    window.open(`https://wa.me/?text=${encodeURIComponent(lines.join("\n"))}`, "_blank");
+    void import("./legal-card-studio.js").then((m) => m.openLegalCardStudioModal(p)).catch(() => {
+        showToast("कार्ड स्टुडिओ उघडता आला नाही.", "err");
+    });
 }
 function compressImageToDataUrl(file, maxDim = 380) {
     return new Promise((resolve, reject) => {

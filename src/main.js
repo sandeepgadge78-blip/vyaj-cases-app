@@ -12,7 +12,7 @@ import { isWeeklyBackupDue } from "./features/cases-vault.js";
 import { maybeNotifyDailyHearings, computeCaseAlerts } from "./features/cases-suite.js";
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = "v3.0.5";
+const APP_VERSION = "v3.0.6";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases = [];
 function getSavedTheme() {
@@ -489,8 +489,8 @@ async function boot() {
     if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update().catch(() => { }); }).catch(() => { });
         navigator.serviceWorker.addEventListener("controllerchange", () => {
-            if (!sessionStorage.getItem("vcp_sw_v305")) {
-                sessionStorage.setItem("vcp_sw_v305", "1");
+            if (!sessionStorage.getItem("vcp_sw_v306")) {
+                sessionStorage.setItem("vcp_sw_v306", "1");
                 location.reload();
             }
         });
