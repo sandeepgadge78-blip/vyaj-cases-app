@@ -80,7 +80,7 @@ export function renderExecutiveKpiGridHtml(opts: { totalCount: number; activeCou
       <div class="lf-kpi-pill${sel("userClosed")}" data-cf="userClosed" id="ccClosedAccountsTile"><div class="lf-kpi-lbl">🔒 बंद खाते</div><div class="lf-kpi-num" style="color:#f5c542">${opts.closedAccountsCount}</div></div>
     </div>
     <div class="lf-kpi-row2">
-      <div class="lf-hero-card${sel("claim")}" data-cf="claim"><div class="lf-kpi-lbl">⚖️ एकूण दावा रक्कम</div><div class="lf-hero-amt" style="color:#f8fafc">${esc(opts.claimText)}</div><div style="font-size:.66rem;color:#64748b;margin-top:3px">सर्व सक्रिय व डिक्री केसेस</div></div>
+      <div class="lf-hero-card${sel("claim")}" data-cf="claim"><div class="lf-kpi-lbl">⚖️ एकूण दावा रक्कम</div><div class="lf-hero-amt" style="color:#f8fafc">${esc(opts.claimText)}</div><div style="font-size:.66rem;color:#64748b;margin-top:3px">सर्व केसेस (सक्रिय + डिक्री + बंद)</div></div>
       <div class="lf-hero-card${sel("recovered")}" data-cf="recovered"><div style="display:flex;justify-content:space-between;align-items:center"><span class="lf-kpi-lbl" style="margin:0">💰 एकूण वसुली</span><span style="font-size:.66rem;color:#34d399;font-weight:700">${pct}% वसूल</span></div><div class="lf-hero-amt" style="color:#34d399">${esc(opts.recoveredText)}</div><div class="lf-prog-track"><div class="lf-prog-fill" style="width:${pct}%"></div></div></div>
     </div>`;
 }

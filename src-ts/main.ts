@@ -14,7 +14,7 @@ import { maybeNotifyDailyHearings,computeCaseAlerts } from "./features/cases-sui
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v3.0.4";
+const APP_VERSION = "v3.0.5";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
@@ -255,6 +255,7 @@ function moneyPaise(p: bigint): string {
 }
 
 function renderHomeDashboard() {
+  if (document.getElementById("vcpHideLegacyHome")) return;
   const root = $("homeDashboardRoot");
   if (!root) return;
   const totals = computeCasesPortfolioTotals(cachedCases);
@@ -478,7 +479,7 @@ async function boot() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update().catch(() => {}); }).catch(() => {});
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!sessionStorage.getItem("vcp_sw_v304")) { sessionStorage.setItem("vcp_sw_v304", "1"); location.reload(); }
+      if (!sessionStorage.getItem("vcp_sw_v305")) { sessionStorage.setItem("vcp_sw_v305", "1"); location.reload(); }
     });
   }
 
