@@ -85,7 +85,7 @@ export interface AlertItem {
 export function computeCaseAlerts(cases: CourtCase[]): AlertItem[] {
   const alerts: AlertItem[] = [];
   for (const c of cases) {
-    if (isCaseClosedOrWithdrawn(c)) continue;
+    if (c.duplicateOf || c.userClosed || isCaseClosedOrWithdrawn(c)) continue;
     const d = diffDaysFromToday(c.nextHearingDate || "");
     if (d === 0) {
       alerts.push({ severity: "urgent", tag: "आज सुनावणी", title: c.borrowerName, sub: `${c.caseNo || c.cnr || ""} • ${c.courtName || ""} • ${c.stage || ""}`, date: c.nextHearingDate });
@@ -254,7 +254,7 @@ export async function openHearingCalendarModal(preloaded?: CourtCase[], onUpdate
 
   const byDate = new Map<string, CourtCase[]>();
   for (const c of cases) {
-    if (isCaseClosedOrWithdrawn(c) || !c.nextHearingDate) continue;
+    if (c.duplicateOf || c.userClosed || isCaseClosedOrWithdrawn(c) || !c.nextHearingDate) continue;
     const d = c.nextHearingDate.slice(0, 10);
     if (!byDate.has(d)) byDate.set(d, []);
     byDate.get(d)!.push(c);
@@ -339,7 +339,7 @@ export async function openHearingCalendarModal(preloaded?: CourtCase[], onUpdate
 export async function openBulkAdjournModal(preloaded?: CourtCase[], initialDate?: string, onUpdated?: () => void): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
-  const cases = preloaded || await listCourtCases(uid);
+  const cases = (preloaded || await listCourtCases(uid)).filter((c) => !c.duplicateOf && !c.userClosed);
   let fromDate = initialDate || getIstTodayIso(0);
   let stopVoice: (() => void) | null = null;
 
@@ -453,7 +453,7 @@ export async function openBulkAdjournModal(preloaded?: CourtCase[], initialDate?
 export async function openVoiceHearingNoteModal(preloaded?: CourtCase[], preselectCaseId?: string, onUpdated?: () => void): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
-  const cases = (preloaded || await listCourtCases(uid)).filter((c) => !isCaseClosedOrWithdrawn(c));
+  const cases = (preloaded || await listCourtCases(uid)).filter((c) => !c.duplicateOf && !c.userClosed && !isCaseClosedOrWithdrawn(c));
   if (!cases.length) { showToast("कोणतीही चालू केस उपलब्ध नाही.", "err"); return; }
 
   const opts = cases.map((c) => `<option value="${esc(c.id)}" ${c.id === preselectCaseId ? "selected" : ""}>${esc(c.borrowerName)} (${esc(c.caseNo || c.cnr || "-")})</option>`).join("");
@@ -882,7 +882,7 @@ export function openCourtFeeLimitationModal(): void {
 export async function openCauseListProModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
-  const cases = preloaded || await listCourtCases(uid);
+  const cases = (preloaded || await listCourtCases(uid)).filter((c) => !c.duplicateOf && !c.userClosed);
   const todayIso = getIstTodayIso(0);
   const tomorrowIso = addDaysIso(todayIso, 1);
 
@@ -965,7 +965,7 @@ export async function openCauseListProModal(preloaded?: CourtCase[]): Promise<vo
 export async function openAdvocateDirectoryModal(preloaded?: CourtCase[]): Promise<void> {
   const uid = getState().user?.uid;
   if (!uid) return;
-  const cases = preloaded || await listCourtCases(uid);
+  const cases = (preloaded || await listCourtCases(uid)).filter((c) => !c.duplicateOf);
 
   type DirRow = { name: string; mobile: string; active: number; closed: number; totalFees: number; courts: Set<string> };
   const advMap = new Map<string, DirRow>();
@@ -1161,10 +1161,11 @@ export async function openPortfolioAnalyticsModal(preloaded?: CourtCase[], onUpd
   const stuckCases: Array<{ c: CourtCase; reason: string; days: number }> = [];
 
   for (const c of cases) {
+    if (c.duplicateOf) continue;
     const claim = getEffectivePrincipal(c);
     const rec = getCaseRecoveryAmt(c);
     const fees = getCaseFees(c);
-    const closed = isCaseClosedOrWithdrawn(c);
+    const closed = Boolean(c.userClosed) || isCaseClosedOrWithdrawn(c);
     if (!closed) totalClaim += claim;
     totalRec += rec;
     totalAdv += fees.adv;

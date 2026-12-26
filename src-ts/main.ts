@@ -1,6 +1,6 @@
 import { installLicenseModalBilingualEnhancer } from "./features/bilingual-ocr-engine.js";
 import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardHtml, openMasterProfileModal, shareDigitalVisitingCard, resetMasterProfileSession } from "./features/master-profile.js";
-import { requireVaultAccess, resetVaultLockSession } from "./features/vault-lock-pro.js";
+import { requireVaultAccess, resetVaultLockSession, loadVaultLockConfig, lockVaultNow, openVaultSecuritySettingsModal } from "./features/vault-lock-pro.js";
 import { resetPoaSession } from "./features/poa-vault.js";
 import {clearGeminiSession} from "./core/pdf-ai-pro.js";
 // Vyaj Cases Pro v2.3 - Main Controller with App Shortcuts, Share Target, CNR QR, Court Fee Calculator, Calendar, Bulk Update, Voice Notes & Recycle Bin
@@ -14,7 +14,7 @@ import { maybeNotifyDailyHearings,computeCaseAlerts } from "./features/cases-sui
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v3.0.3";
+const APP_VERSION = "v3.0.4";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
@@ -93,7 +93,7 @@ function getDrawerItems(): DrawerItem[] {
 
     { id: "vault", section: "बॅकअप व सुरक्षा", icon: "🗄️", label: "Encrypted Backup Vault Pro", sub: "AES-256 Backup, 3-Mode Restore, CSV/JSON", keywords: "backup vault restore export import encrypt csv json", badgeHtml: backupDue ? `<span class="badge partial">बाकी</span>` : "", action: async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "docs", async () => (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData())); } },
     { id: "trash", section: "बॅकअप व सुरक्षा", icon: "🗑️", label: "Recycle Bin (हटवलेल्या केसेस)", sub: "३० दिवसांत हटवलेल्या केसेस परत आणा", keywords: "trash recycle bin delete restore recover", action: async () => (await import("./features/cases-vault.js")).openRecycleBinModal(() => { void refreshHomeData(); void openCasesWorkspace(); }) },
-    { id: "security", section: "बॅकअप व सुरक्षा", icon: "🔐", label: "App Lock (PIN / Biometric) व प्रोफाईल", sub: "PIN, Fingerprint, Auto-Lock, फर्म माहिती", keywords: "pin lock biometric fingerprint profile settings", action: async () => (await import("./features/cases-security.js")).openProfileAndSecurityModal() },
+    { id: "security", section: "बॅकअप व सुरक्षा", icon: "🛡️", label: "Super Ultra Vault Lock व सुरक्षा", sub: "PIN, गुप्त प्रश्न, Stealth Privacy व मॉड्यूल लॉक", keywords: "pin lock vault security privacy stealth settings", action: async () => { const uid = getState().user?.uid || ""; await openVaultSecuritySettingsModal(uid); } },
     { id: "audit", section: "बॅकअप व सुरक्षा", icon: "🧾", label: "Audit Log नोंदवही", sub: "प्रत्येक केस बदलाची सुरक्षित नोंद", keywords: "audit log history security", action: async () => (await import("./features/cases-security.js")).openAuditLogModal() },
     { id: "guardian", section: "बॅकअप व सुरक्षा", icon: "🛡️", label: "System Guardian & Auto-Repair", sub: "Crash Monitor व Cache रिपेअर", keywords: "guardian crash error repair cache", action: async () => (await import("./features/cases-security.js")).openSystemGuardianModal() },
     { id: "logout", section: "बॅकअप व सुरक्षा", icon: "🚪", label: "सुरक्षित लॉगआउट (Sign Out)", sub: "सेशन बंद करा", keywords: "logout signout exit", action: () => void secureSignOut() }
@@ -201,10 +201,15 @@ function openSideDrawer() {
 
   drawer.querySelector("#drwQuickLock")?.addEventListener("click", async () => {
     closeSideDrawer();
-    if (isPinEnabled()) {
+    const uid = getState().user?.uid || "";
+    const cfg = uid ? await loadVaultLockConfig(uid) : null;
+    if (cfg?.enabled) {
+      lockVaultNow();
+      if (isPinEnabled()) lockSessionNow();
+    } else if (isPinEnabled()) {
       lockSessionNow();
     } else {
-      (await import("./features/cases-security.js")).openProfileAndSecurityModal();
+      await openVaultSecuritySettingsModal(uid);
     }
   });
 
@@ -411,10 +416,15 @@ function wireEvents() {
   });
 
   $("headerLockBtn")?.addEventListener("click", async () => {
-    if (isPinEnabled()) {
+    const uid = getState().user?.uid || "";
+    const cfg = uid ? await loadVaultLockConfig(uid) : null;
+    if (cfg?.enabled) {
+      lockVaultNow();
+      if (isPinEnabled()) lockSessionNow();
+    } else if (isPinEnabled()) {
       lockSessionNow();
     } else {
-      (await import("./features/cases-security.js")).openProfileAndSecurityModal();
+      await openVaultSecuritySettingsModal(uid);
     }
   });
 
@@ -468,7 +478,7 @@ async function boot() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update().catch(() => {}); }).catch(() => {});
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!sessionStorage.getItem("vcp_sw_v303")) { sessionStorage.setItem("vcp_sw_v303", "1"); location.reload(); }
+      if (!sessionStorage.getItem("vcp_sw_v304")) { sessionStorage.setItem("vcp_sw_v304", "1"); location.reload(); }
     });
   }
 
@@ -503,6 +513,7 @@ async function boot() {
     const session=getState().user;
     const prof = await syncProfileFromCloud();
     void loadMasterProfile(u.uid);
+    void loadVaultLockConfig(u.uid);
     if (session!==getState().user) return;
     const titleEl = $("brandTitleText");
     if (titleEl) titleEl.textContent = prof.bizName || "Vyaj Cases Pro";

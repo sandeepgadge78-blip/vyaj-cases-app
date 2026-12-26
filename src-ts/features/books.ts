@@ -677,6 +677,6 @@ sh.querySelectorAll("[data-bke]").forEach((b) => b.addEventListener("click", () 
 }
 
 export function openStatutoryBooksWorkspace(cases: CourtCase[] = [], initialTab: BookTab = "balance"): void {
-  casesRef = cases; rowsCache = null; tab = initialTab; renderBooks();
+  casesRef = cases.filter((c) => !c.duplicateOf && !c.userClosed); rowsCache = null; tab = initialTab; renderBooks();
   if (!cloudSyncedOnce) { cloudSyncedOnce = true; void pullFundsFromCloud(() => { if (document.getElementById("bkW")) renderBooks(); }); }
 }

@@ -839,7 +839,7 @@ ${vis.length ? vis.map((r) => { const s = selIds.has(r.id), rl = normLic(r.licen
         openEditor(f, renderBooks); }));
 }
 export function openStatutoryBooksWorkspace(cases = [], initialTab = "balance") {
-    casesRef = cases;
+    casesRef = cases.filter((c) => !c.duplicateOf && !c.userClosed);
     rowsCache = null;
     tab = initialTab;
     renderBooks();
