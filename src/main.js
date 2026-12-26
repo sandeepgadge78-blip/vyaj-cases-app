@@ -1,14 +1,16 @@
+import { installLicenseModalBilingualEnhancer } from "./features/bilingual-ocr-engine.js";
+import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardHtml, openMasterProfileModal, shareDigitalVisitingCard } from "./features/master-profile.js";
 import { clearGeminiSession } from "./core/pdf-ai-pro.js";
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
-import { readCachedCases, listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday } from "./data/cases-repo.js";
+import { listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday } from "./data/cases-repo.js";
 import { initSecurityWatcher, isPinEnabled, isUnlockedInSession, showPinOverlay, lockSessionNow, syncProfileFromCloud, secureSignOut } from "./features/cases-security.js";
 import { isWeeklyBackupDue } from "./features/cases-vault.js";
 import { maybeNotifyDailyHearings, computeCaseAlerts } from "./features/cases-suite.js";
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = "v2.6.0";
+const APP_VERSION = "v2.9.0";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases = [];
 function getSavedTheme() {
@@ -138,6 +140,7 @@ function openSideDrawer() {
         <button type="button" id="drwQuickLock" class="sm" title="App Lock करा">🔒 Lock</button>
       </div>
 
+      ${renderDrawerProfileCardHtml(user?.email || "")}
       <input id="drwSearchInp" placeholder="🔍 मेन्यू शोधा (उदा. QR, Court Fee, Calendar...)" style="width:100%;margin-bottom:10px;" />
       <div id="drwListWrap" style="flex:1;overflow:auto;">${renderList()}</div>
 
@@ -147,6 +150,12 @@ function openSideDrawer() {
       </div>
     </div>
   `;
+    drawer.querySelector("#drwMasterProfileEditBtn")?.addEventListener("click", () => {
+        closeSideDrawer();
+        const uid = getState().user?.uid || "";
+        void openMasterProfileModal(uid, () => applyMasterProfileBranding());
+    });
+    drawer.querySelector("#drwShareCardBtn")?.addEventListener("click", () => { closeSideDrawer(); shareDigitalVisitingCard(); });
     const bindClicks = () => {
         drawer.querySelectorAll("[data-drw]").forEach((btn) => {
             btn.addEventListener("click", () => {
@@ -459,7 +468,13 @@ async function boot() {
     setInterval(() => { if (getState().user && cachedCases.length)
         void maybeNotifyDailyHearings(cachedCases); }, 60000);
     if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("./sw.js").catch(() => { });
+        navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update().catch(() => { }); }).catch(() => { });
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+            if (!sessionStorage.getItem("vcp_sw_v262")) {
+                sessionStorage.setItem("vcp_sw_v262", "1");
+                location.reload();
+            }
+        });
     }
     let authVersion = 0;
     auth.onAuthStateChanged(async (u) => {
@@ -489,6 +504,7 @@ async function boot() {
         setState({ user: { uid: u.uid, email: u.email, displayName: u.displayName } });
         const session = getState().user;
         const prof = await syncProfileFromCloud();
+        void loadMasterProfile(u.uid);
         if (session !== getState().user)
             return;
         const titleEl = $("brandTitleText");
@@ -497,25 +513,13 @@ async function boot() {
         $("authScreen")?.classList.add("hidden");
         $("appShell")?.classList.remove("hidden");
         const launch = async () => {
-            if (session !== getState().user)
-                return;
             try {
-                const rows = navigator.onLine ? await listCourtCases(u.uid) : await readCachedCases(u.uid);
-                if (!navigator.onLine)
-                    showToast("ऑफलाइन प्रत अपूर्ण असू शकते. बदल सेव्ह करण्यासाठी इंटरनेट आवश्यक.", "info", 10000);
-                if (session !== getState().user)
-                    return;
-                await refreshHomeData(rows);
-                const mod = await import("./features/cases.js");
-                if (session !== getState().user)
-                    return;
-                await mod.openCourtCasesModal(rows);
+                await openCasesWorkspace();
             }
-            catch {
-                showToast("केसेस लोड झाल्या नाहीत. नेटवर्क तपासून पुन्हा उघडा.", "err");
-                return;
+            finally {
+                $("splashScreen")?.classList.add("hidden");
             }
-            await handleLaunchShortcutOrShare();
+            void refreshHomeData();
         };
         if (isPinEnabled() && !isUnlockedInSession()) {
             showPinOverlay({ mode: "unlock", title: prof.bizName || "Vyaj Cases Pro", onVerified: () => void launch() });
@@ -525,4 +529,19 @@ async function boot() {
         }
     });
 }
+installLicenseModalBilingualEnhancer();
 void boot();
+if (!window.vcpMasterProfDelegated) {
+    window.vcpMasterProfDelegated = true;
+    document.addEventListener("click", (ev) => {
+        const t = ev.target;
+        if (t?.closest?.("#drwMasterProfileEditBtn")) {
+            closeSideDrawer();
+            void openMasterProfileModal(getState().user?.uid || "", () => applyMasterProfileBranding());
+        }
+        else if (t?.closest?.("#drwShareCardBtn")) {
+            closeSideDrawer();
+            shareDigitalVisitingCard();
+        }
+    });
+}

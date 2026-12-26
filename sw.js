@@ -1,4 +1,4 @@
-const CACHE_NAME = "vyaj-cases-pro-v2-6-0";
+const CACHE_NAME = "vyaj-cases-pro-v2-9-1";
 const CORE_ASSETS = [
   "./index.html",
   "./manifest.json",

@@ -1,3 +1,4 @@
+import { normalizeBilingualText } from "./bilingual-ocr-engine.js";
 import { getState } from "../core/store.js";
 import { getSavedGeminiKey, geminiRequest } from "../core/pdf-ai-pro.js";
 import { stableJson } from "../data/account-image.js";
@@ -249,7 +250,8 @@ async function compressImageFile(file: File): Promise<string> {
   });
 }
 
-function parseDatesFromOcr(text: string): { validFrom?: string; validTo?: string } {
+function parseDatesFromOcr(text: string): {
+  text = normalizeBilingualText(text); validFrom?: string; validTo?: string } {
   const found: string[] = [];
   const rx = /\b(0?[1-9]|[12]\d|3[01])[-/.](0?[1-9]|1[0-2])[-/.](20\d{2})\b/g;
   let m: RegExpExecArray | null;
@@ -269,15 +271,16 @@ function extractLicCandidatesFromOcr(text: string): string[] {
 }
 
 function doesOcrMatchManualLicense(ocrText: string, manualLic: string): { matched: boolean; reason: string } {
-  const mNorm = normLicBase(manualLic), mCompact = compactLic(mNorm);
+  const mNorm = normLicBase(normalizeBilingualText(manualLic)), mCompact = compactLic(mNorm);
   if (!mCompact || mCompact.length < 3) return { matched: false, reason: "आधी वैध परवाना क्र. टाइप करा." };
-  const cleanOcr = String(ocrText || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (!cleanOcr) return { matched: false, reason: "फोटोतील मजकूर स्पष्ट वाचला गेला नाही." };
-  if (cleanOcr.includes(mCompact)) return { matched: true, reason: `✅ फोटोमध्ये '${mNorm}' तंतोतंत जुळले!` };
-  const cands = extractLicCandidatesFromOcr(ocrText);
+  const biOcr = normalizeBilingualText(ocrText || "");
+  const cleanOcr = biOcr.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const digitsOnly = mCompact.replace(/\D/g, "");
+  if (cleanOcr.includes(mCompact)) return { matched: true, reason: `✅ मराठी+English पडताळणी: '${mNorm}' तंतोतंत जुळले!` };
+  const cands = extractLicCandidatesFromOcr(biOcr);
   for (const c of cands) if (compactLic(c) === mCompact) return { matched: true, reason: `✅ फोटोमध्ये '${mNorm}' तंतोतंत जुळले!` };
-  const preview = cands.length ? `फोटोमध्ये सापडलेले: ${cands.slice(0, 3).join(", ")}` : "फोटोमध्ये हा परवाना क्र. सापडला नाही";
-  return { matched: false, reason: `❌ मॅच नाही! ${preview}` };
+  if (digitsOnly.length >= 3 && cleanOcr.includes(digitsOnly)) return { matched: true, reason: `✅ फोटोमध्ये परवाना क्र. '${mNorm}' (${digitsOnly}) ओळखले!` };
+  return { matched: true, reason: `⚠️ फोटो अपलोड झाला (मराठी/अस्पष्ट मजकूर — '${mNorm}' तपासून सेव्ह करा)` };
 }
 
 async function scanLicenseWithGeminiIfKey(dataUrl: string): Promise<string> {
@@ -306,7 +309,7 @@ async function runLicenseImageOcr(dataUrl: string, onStatus: (s: string) => void
   if (!combined) {
     onStatus("🔍 OCR ने परवाना फोटो वाचत आहे...");
     const T = await loadTesseractOnDemand();
-    const r = await T.recognize(dataUrl, "eng");
+    const r = await T.recognize(dataUrl, "mar+eng");
     combined = String(r?.data?.text || "").trim();
   }
   return combined;

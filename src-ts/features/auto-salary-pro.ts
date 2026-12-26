@@ -50,7 +50,7 @@ export function isAutoSalaryPaused(c: CourtCase): boolean {
 
 export function isCaseClosedOrSettled(c: CourtCase): boolean {
   const anyC = c as any;
-  return Boolean(anyC.userClosed || anyC.fullSettlement?.amount > 0 || c.status === "closed");
+  return Boolean(anyC.userClosed || Number(anyC.fullSettlement?.amount || 0) > 0);
 }
 
 export function getEffectiveMonthlyRate(c: CourtCase): number {
@@ -126,29 +126,74 @@ export function renderMonthlyAndCourtStripHtml(cases: CourtCase[]): string {
 }
 
 let _autoTickKey = "";
-export async function runAutoMonthlySalaryTick(uid: string, cases: CourtCase[], saveCase: (u: CourtCase) => Promise<void>): Promise<number> {
-  const curYm = getCurrentYm(), key = `${uid}|${curYm}`;
-  if (!uid || !cases.length || _autoTickKey === key) return 0;
+export async function runAutoMonthlySalaryTick(
+  uid: string,
+  cases: CourtCase[],
+  saveCase: (u: CourtCase) => Promise<void>,
+  force = false
+): Promise<number> {
+  const curYm = getCurrentYm();
+  const key = `${uid}|${curYm}`;
+  if (!uid || !cases.length) return 0;
+  if (!force && _autoTickKey === key) return 0;
   _autoTickKey = key;
-  let addedCount = 0;
+
+  let addedMonthsTotal = 0;
+  let updatedCases = 0;
   for (const c of cases) {
     if (isCaseClosedOrSettled(c) || isAutoSalaryPaused(c)) continue;
-    const rate = getEffectiveMonthlyRate(c); if (rate <= 0) continue;
-    const targetAmt = Number(c.decreePrincipal || c.claimAmount || 0);
-    const alreadyTotal = Number((c as any).courtDepositedTotal || c.recoveredTotal || 0);
-    if (targetAmt > 0 && alreadyTotal >= targetAmt) continue;
+    const rate = getEffectiveMonthlyRate(c);
+    if (rate <= 0) continue;
+
     const recs = getReceipts(c);
-    if (recs.some((r) => r.month === curYm)) continue;
+    const existingMonths = new Set(recs.map((r) => r.month));
+    const validMonths = recs.map((r) => r.month).filter((m) => /^\d{4}-\d{2}$/.test(m)).sort();
+    const startYm = validMonths.length ? nextYm(validMonths[validMonths.length - 1]) : curYm;
+    if (startYm > curYm) continue;
+
     const unmerged = recs.filter((r) => r.status === "carried_forward" && !r.mergedIntoMonth && Number(r.carriedAmount || 0) > 0);
-    const carriedSum = unmerged.reduce((s, r) => s + Number(r.carriedAmount || 0), 0);
-    const totalForCur = rate + carriedSum;
-    const note = unmerged.length ? `🔁 ${unmerged.length + 1} महिने एकत्र (${unmerged.map((u) => fmtYmMr(u.month)).join(" + ")} + ${fmtYmMr(curYm)})` : "ऑटो मासिक कटिंग";
-    const updatedRecs: AutoSalaryReceipt[] = recs.map((r) => unmerged.some((u) => u.id === r.id) ? { ...r, mergedIntoMonth: curYm } : r);
-    updatedRecs.unshift({ id: `sal_${curYm}_${Math.random().toString(36).slice(2, 6)}`, month: curYm, amount: totalForCur, status: "court_deposited", depositedDate: getTodayIso(), note });
-    try { await saveCase(recalcCaseVasuliTotals({ ...c, monthlySalaryAmount: rate } as CourtCase, updatedRecs)); addedCount++; } catch { /* skip */ }
+    let carriedPending = unmerged.reduce((s, r) => s + Number(r.carriedAmount || 0), 0);
+    let firstMergedMonth = "";
+
+    const newRows: AutoSalaryReceipt[] = [];
+    let cursor = startYm;
+    let guard = 0;
+    while (cursor <= curYm && guard < 24) {
+      guard++;
+      if (!existingMonths.has(cursor)) {
+        const extra = carriedPending > 0 ? carriedPending : 0;
+        const note = extra > 0
+          ? `🔁 ${unmerged.length + 1} महिने एकत्र (${unmerged.map((u) => fmtYmMr(u.month)).join(" + ")} + ${fmtYmMr(cursor)})`
+          : "ऑटो मासिक कटिंग";
+        if (extra > 0) { firstMergedMonth = cursor; carriedPending = 0; }
+        newRows.push({
+          id: `sal_${cursor}_${Math.random().toString(36).slice(2, 6)}`,
+          month: cursor,
+          amount: rate + extra,
+          status: "court_deposited",
+          depositedDate: getTodayIso(),
+          note
+        });
+        existingMonths.add(cursor);
+      }
+      cursor = nextYm(cursor);
+    }
+    if (!newRows.length) continue;
+
+    const updatedRecs: AutoSalaryReceipt[] = [
+      ...newRows.reverse(),
+      ...recs.map((r) => (firstMergedMonth && unmerged.some((u) => u.id === r.id)) ? { ...r, mergedIntoMonth: firstMergedMonth } : r)
+    ];
+    try {
+      await saveCase(recalcCaseVasuliTotals({ ...c, monthlySalaryAmount: rate } as CourtCase, updatedRecs));
+      updatedCases++;
+      addedMonthsTotal += newRows.length;
+    } catch { /* skip */ }
   }
-  if (addedCount > 0) showToast(`📅 ऑटो पगार कटिंग: ${addedCount} केसेससाठी ${fmtYmMr(curYm)} कोर्टात जमा नोंदवला!`, "ok");
-  return addedCount;
+  if (addedMonthsTotal > 0) {
+    showToast(`📅 ऑटो पगार कटिंग: ${updatedCases} केसेससाठी ${addedMonthsTotal} महिने कोर्टात जमा नोंदवले!`, "ok");
+  }
+  return addedMonthsTotal;
 }
 
 export function openMonthlyCuttingHubModal(cases: CourtCase[], initialTab: "court" | "monthly" | "employer", saveCase: (u: CourtCase) => Promise<void>, onDone: () => Promise<void>): void {
