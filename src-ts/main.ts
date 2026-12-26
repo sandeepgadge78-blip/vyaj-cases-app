@@ -10,7 +10,7 @@ import { maybeNotifyDailyHearings,computeCaseAlerts } from "./features/cases-sui
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v2.5.0";
+const APP_VERSION = "v2.6.0";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
