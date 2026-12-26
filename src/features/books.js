@@ -1,3 +1,4 @@
+import { matchSavedLicenseCanonical } from "./license-vault.js";
 import { getIstTodayIso, paiseToRupees, toPaise as toPaiseBig } from "../core/ledger-v16.js";
 import { getState } from "../core/store.js";
 import { syncBooksFundsToCloud, fetchBooksFundsFromCloud } from "../data/capital-repo.js";
@@ -23,7 +24,7 @@ const jSet = (k, v) => { try {
 catch {
     return;
 } };
-const normLic = (s) => String(s || "").trim().toUpperCase();
+const normLic = (s) => matchSavedLicenseCanonical(String(s || "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s*-\s*/g, "-").replace(/\s+/g, " ").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").trim().toUpperCase().replace(/^(?:RBI|REB|R8E|R8I|RBE)-(\d+)$/, "RBE-$1"));
 const licKey = (r) => normLic(r.licenseNo) || NO_LIC;
 const licLbl = (k) => (k === NO_LIC ? "परवाना नाही" : k);
 const dmy = (s) => { const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : s || ""; };
@@ -45,7 +46,7 @@ function getLicCfg(lic) {
     const base = getBaseCfg(), k = normLic(lic);
     if (!k || k === NO_LIC)
         return base;
-    const all = jGet(K_LCFG, {}), ov = all[k];
+    const all = jGet(K_LCFG, {}), ov = all[k] || Object.entries(all).find(([key]) => normLic(key) === k)?.[1];
     if (!ov)
         return { ...base, licenseNo: k };
     return { lenderName: ov.lenderName ?? base.lenderName, lenderAddress: ov.lenderAddress ?? base.lenderAddress, licenseNo: k, openingBalance: Number(ov.openingBalance ?? base.openingBalance), startPageNo: Math.max(1, Number(ov.startPageNo ?? base.startPageNo)), expiryDate: String(ov.expiryDate ?? "") };

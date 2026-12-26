@@ -1,3 +1,5 @@
+import { renderEditFormDecreeSectionHtml, bindEditFormDecreeLiveCalc, openDecreeCalculatorModal, getCaseDecreeSummary } from "./decree-engine.js";
+import { syncLicensesFromCloud, openLicenseVaultModal, openCaseLicensePickerModal, resolveCaseLicense, getUrgentLicenseAlerts, viewOrPrintLicenseCopy, getSavedLicenses } from "./license-vault.js";
 import { computePortfolioVasuliTotals, renderVasuliTabHtml, wireVasuliTabEvents } from "./vasuli-pro.js";
 import { documentGroups, roles } from "./case-intake.js";
 import { openStatutoryBooksWorkspace } from "./books.js";
@@ -246,13 +248,14 @@ function openCaseFormModal(existing) {
     const typeOpts = Object.keys(CASE_TYPE_LABELS).map((k) => `<option value="${k}" ${(existing?.caseType || "ni138") === k ? "selected" : ""}>${esc(CASE_TYPE_LABELS[k])}</option>`).join("");
     const stageOpts = CASE_STAGES.map((st) => `<option value="${esc(st)}" ${(existing?.stage || CASE_STAGES[0]) === st ? "selected" : ""}>${esc(st)}</option>`).join("");
     openModal("caseFormModal", `
-<div class="modal-head"><h3>${existing ? "✏️ केस तपशील संपादन" : "⚖️ नवीन कोर्ट केस नोंदवा"}</h3><button type="button" class="sm" id="cfCloseBtn">✕</button></div><div class="field-group"><label for="cfBorrowerSel">विद्यमान ग्राहक निवडा (ऑटो-लिंक)</label><select id="cfBorrowerSel">${bOpts}</select></div><div class="grid-2"><div class="field-group"><label for="cfName">ग्राहक / प्रतिवादी नाव *</label><input type="text" id="cfName" value="${esc(existing?.borrowerName || "")}" placeholder="उदा. राजेश पाटील" /></div><div class="field-group"><label for="cfMob">मोबाईल</label><input type="tel" id="cfMob" value="${esc(existing?.mobile || "")}" placeholder="10 अंकी नंबर" /></div></div><div class="grid-2"><div class="field-group"><label for="cfType">केस प्रकार</label><select id="cfType">${typeOpts}</select></div><div class="field-group"><label for="cfStage">सध्याचा स्टेज</label><select id="cfStage">${stageOpts}</select></div></div><div class="grid-2"><div class="field-group"><label for="cfCnr">CNR नंबर (16 अक्षरी)</label><input type="text" id="cfCnr" value="${esc(existing?.cnr || "")}" placeholder="MHCC010012342026" /></div><div class="field-group"><label for="cfCaseNo">केस क्रमांक</label><input type="text" id="cfCaseNo" value="${esc(existing?.caseNo || "")}" placeholder="SCC/1245/2026" /></div></div><div class="grid-2"><div class="field-group"><label for="cfCourt">कोर्टाचे नाव</label><input type="text" id="cfCourt" value="${esc(existing?.courtName || "")}" placeholder="JMFC / सिटी सिव्हिल कोर्ट" /></div><div class="field-group"><label for="cfJudge">न्यायाधीश / कोर्ट रूम / VC</label><input type="text" id="cfJudge" value="${esc(existing?.judgeName || "")}" placeholder="कोर्ट रूम क्र. / VC लिंक" /></div></div><div class="grid-2"><div class="field-group"><label for="cfClaim">दावा रक्कम (₹)</label><input type="number" id="cfClaim" value="${esc(existing?.claimAmount || "")}" placeholder="50000" /></div><div class="field-group"><label for="cfNext">पुढची / निकाल तारीख</label><input type="date" id="cfNext" value="${esc(existing?.nextHearingDate || "")}" /></div></div><div class="grid-2"><div class="field-group"><label for="cfAdvName">वकीलाचे नाव</label><input type="text" id="cfAdvName" value="${esc(existing?.advocateName || "")}" placeholder="Adv. नाव" /></div><div class="field-group"><label for="cfAdvMob">वकील मोबाईल</label><input type="tel" id="cfAdvMob" value="${esc(existing?.advocateMobile || "")}" placeholder="10 अंकी नंबर" /></div></div><div class="grid-2"><div class="field-group"><label for="cfBounce">चेक बाउन्स तारीख (NI 138)</label><input type="date" id="cfBounce" value="${esc(existing?.chequeBounceDate || "")}" /></div><div class="field-group"><label for="cfNotice">नोटीस तारीख (NI 138)</label><input type="date" id="cfNotice" value="${esc(existing?.noticeDate || "")}" /></div></div><div class="field-group"><label for="cfLicenseNo">🪪 परवाना क्र. (License No.)</label><input type="text" id="cfLicenseNo" value="${esc(existing?.legalMeta?.licenseNo || "")}" placeholder="उदा. ML/2024/00123" /></div><div class="grid-2"><div class="field-group"><label for="cfFiling">दाखल तारीख</label><input type="date" id="cfFiling" value="${esc(existing?.filingDate || "")}" /></div><div class="field-group"><label for="cfStatus">केस स्थिती</label><select id="cfStatus"><option value="active" ${(existing?.status || "active") === "active" ? "selected" : ""}>सक्रिय (चालू)</option><option value="closed" ${existing?.status === "closed" ? "selected" : ""}>निकाली / बंद</option></select></div></div><div class="field-group"><label for="cfNotes">महत्त्वाची टिप / आदेश</label><textarea id="cfNotes" rows="2" placeholder="केसचा सारांश किंवा महत्त्वाचे मुद्दे...">${esc(existing?.notes || "")}</textarea></div><div class="row" style="gap:8px;margin-top:10px"><button type="button" class="success" style="flex:1" id="cfSaveBtn">💾 सेव्ह करा</button><button type="button" id="cfCancelBtn">रद्द करा</button></div>
+<div class="modal-head"><h3>${existing ? "✏️ केस तपशील संपादन" : "⚖️ नवीन कोर्ट केस नोंदवा"}</h3><button type="button" class="sm" id="cfCloseBtn">✕</button></div><div class="field-group"><label for="cfBorrowerSel">विद्यमान ग्राहक निवडा (ऑटो-लिंक)</label><select id="cfBorrowerSel">${bOpts}</select></div><div class="grid-2"><div class="field-group"><label for="cfName">ग्राहक / प्रतिवादी नाव *</label><input type="text" id="cfName" value="${esc(existing?.borrowerName || "")}" placeholder="उदा. राजेश पाटील" /></div><div class="field-group"><label for="cfMob">मोबाईल</label><input type="tel" id="cfMob" value="${esc(existing?.mobile || "")}" placeholder="10 अंकी नंबर" /></div></div><div class="grid-2"><div class="field-group"><label for="cfType">केस प्रकार</label><select id="cfType">${typeOpts}</select></div><div class="field-group"><label for="cfStage">सध्याचा स्टेज</label><select id="cfStage">${stageOpts}</select></div></div><div class="grid-2"><div class="field-group"><label for="cfCnr">CNR नंबर (16 अक्षरी)</label><input type="text" id="cfCnr" value="${esc(existing?.cnr || "")}" placeholder="MHCC010012342026" /></div><div class="field-group"><label for="cfCaseNo">केस क्रमांक</label><input type="text" id="cfCaseNo" value="${esc(existing?.caseNo || "")}" placeholder="SCC/1245/2026" /></div></div><div class="grid-2"><div class="field-group"><label for="cfCourt">कोर्टाचे नाव</label><input type="text" id="cfCourt" value="${esc(existing?.courtName || "")}" placeholder="JMFC / सिटी सिव्हिल कोर्ट" /></div><div class="field-group"><label for="cfJudge">न्यायाधीश / कोर्ट रूम / VC</label><input type="text" id="cfJudge" value="${esc(existing?.judgeName || "")}" placeholder="कोर्ट रूम क्र. / VC लिंक" /></div></div><div class="grid-2"><div class="field-group"><label for="cfClaim">दावा रक्कम (₹)</label><input type="number" id="cfClaim" value="${esc(existing?.claimAmount || "")}" placeholder="50000" /></div><div class="field-group"><label for="cfNext">पुढची / निकाल तारीख</label><input type="date" id="cfNext" value="${esc(existing?.nextHearingDate || "")}" /></div></div>${renderEditFormDecreeSectionHtml(existing)}<div class="grid-2"><div class="field-group"><label for="cfAdvName">वकीलाचे नाव</label><input type="text" id="cfAdvName" value="${esc(existing?.advocateName || "")}" placeholder="Adv. नाव" /></div><div class="field-group"><label for="cfAdvMob">वकील मोबाईल</label><input type="tel" id="cfAdvMob" value="${esc(existing?.advocateMobile || "")}" placeholder="10 अंकी नंबर" /></div></div><div class="grid-2"><div class="field-group"><label for="cfBounce">चेक बाउन्स तारीख (NI 138)</label><input type="date" id="cfBounce" value="${esc(existing?.chequeBounceDate || "")}" /></div><div class="field-group"><label for="cfNotice">नोटीस तारीख (NI 138)</label><input type="date" id="cfNotice" value="${esc(existing?.noticeDate || "")}" /></div></div><div class="field-group"><label for="cfLicenseNo">🪪 परवाना क्र. (License No.)</label><input type="text" id="cfLicenseNo" value="${esc(existing?.legalMeta?.licenseNo || "")}" placeholder="उदा. ML/2024/00123" /></div><div class="grid-2"><div class="field-group"><label for="cfFiling">दाखल तारीख</label><input type="date" id="cfFiling" value="${esc(existing?.filingDate || "")}" /></div><div class="field-group"><label for="cfStatus">केस स्थिती</label><select id="cfStatus"><option value="active" ${(existing?.status || "active") === "active" ? "selected" : ""}>सक्रिय (चालू)</option><option value="closed" ${existing?.status === "closed" ? "selected" : ""}>निकाली / बंद</option></select></div></div><div class="field-group"><label for="cfNotes">महत्त्वाची टिप / आदेश</label><textarea id="cfNotes" rows="2" placeholder="केसचा सारांश किंवा महत्त्वाचे मुद्दे...">${esc(existing?.notes || "")}</textarea></div><div class="row" style="gap:8px;margin-top:10px"><button type="button" class="success" style="flex:1" id="cfSaveBtn">💾 सेव्ह करा</button><button type="button" id="cfCancelBtn">रद्द करा</button></div>
 `, {
         onAfterRender: (card) => {
             if (!card)
                 return;
             card.querySelector("#cfCloseBtn")?.addEventListener("click", () => closeModal("caseFormModal"));
             card.querySelector("#cfCancelBtn")?.addEventListener("click", () => closeModal("caseFormModal"));
+            bindEditFormDecreeLiveCalc(card, existing);
             const bSel = card.querySelector("#cfBorrowerSel");
             bSel?.addEventListener("change", () => {
                 const b = borrowers.find((x) => x.id === bSel.value);
@@ -304,10 +307,14 @@ function openCaseFormModal(existing) {
                     chequeBounceDate: val("cfBounce") || undefined,
                     noticeDate: val("cfNotice") || undefined,
                     claimAmount: Number(val("cfClaim")) || 0,
+                    decreePrincipal: Number(val("cfDecreePrin")) || undefined,
+                    decreeDate: val("cfDecreeDate") || undefined,
+                    courtInterestPct: Number(val("cfDecreeRate")) || undefined,
+                    courtInterestStartDate: val("cfIntStart") || undefined,
                     stage: stageVal,
                     nextHearingDate: val("cfNext") || undefined,
                     status: statusVal,
-                    legalMeta: val("cfLicenseNo") ? { ...(existing?.legalMeta || {}), licenseNo: val("cfLicenseNo").toUpperCase() } : existing?.legalMeta,
+                    legalMeta: { ...(existing?.legalMeta || {}), ...(val("cfLicenseNo") ? { licenseNo: val("cfLicenseNo").toUpperCase() } : {}), ...(val("cfDecreeCost") !== "" ? { decreeCosts: Number(val("cfDecreeCost")) || 0 } : {}), interestCalcMode: val("cfIntMode") === "compound_yearly" ? "compound_yearly" : "simple" },
                     notes: val("cfNotes") || undefined,
                     hearings: existing?.hearings || [],
                     ledgerEntries: existing?.ledgerEntries || [],
@@ -1542,10 +1549,12 @@ function renderCourtDocSlotsHtml(c) {
     const uploadedSet = new Set([...docs.map(d => d.slot), ...imported.map(x => x.group.slot)]);
     const core = [{ k: "promissory_note", s: "वचनचिठ्ठी" }, { k: "form10", s: "नमुना १०" }, { k: "demand_notice", s: "नोटीस" }, { k: "court_fee_challan", s: "चलन" }, { k: "summons", s: "समन्स" }];
     const emptyStd = COURT_DOC_SLOTS.filter((s) => !uploadedSet.has(s.key));
+    const _lmDoc = resolveCaseLicense(c);
+    const _licDocHtml = _lmDoc.license?.hasImage ? `<div class="meta-box row-between" style="margin-bottom:6px;padding:6px 8px;border-left:3px solid #34d399;font-size:.71rem"><span>🪪 <b>परवाना प्रत (${esc(_lmDoc.license.licenseNo)})</b> तयार आहे</span><button type="button" class="xs primary" data-stop-open="1" data-c-lic-copy="${esc(_lmDoc.license.id)}">🖼️ पहा / प्रिंट</button></div>` : "";
     const auditHtml = c.auditWarnings?.length ? `<div class="meta-box" style="margin-bottom:6px;padding:6px 8px;border-left:3px solid var(--err);font-size:.68rem"><strong class="err">🚨 ऑडिट अलर्ट:</strong>${c.auditWarnings.map((w) => `<div>• ${esc(w)}</div>`).join("")}</div>` : "";
     const grnLine = (c.challanGrn || c.loanDate) ? `<div class="muted" style="font-size:.67rem;margin-bottom:5px">${c.challanGrn ? `🧾 GRN: <code>${esc(c.challanGrn)}</code>` : ""}${c.loanDate ? ` • 📅 कर्ज दिनांक: <strong>${esc(fmtDateShort(c.loanDate))}</strong>` : ""}</div>` : "";
     return `
-${auditHtml}${grnLine}
+${_licDocHtml}${auditHtml}${grnLine}
 <div class="row-between" style="gap:6px;margin-bottom:5px;flex-wrap:wrap"><div style="font-size:.72rem;font-weight:800">📂 कागदपत्रे (${count} अपलोड · ${docs.length + imported.length} नोंदी)</div><div class="row" style="gap:4px;flex-wrap:wrap"><button type="button" class="primary xs" data-stop-open="1" data-import-add="${esc(c.id)}">PDF / Photo Auto Import</button><button type="button" class="success xs" data-stop-open="1" data-cdoc-add="${esc(c.id)}">➕ नवीन कागदपत्र</button>
 ${count ? `<button type="button" class="primary xs" data-stop-open="1" data-cdoc-index="${esc(c.id)}">🖨️ Index PDF</button>` : ""}
 </div></div><div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${core.map((ck) => `<span class="case-mini-pill" style="font-size:.63rem">${uploadedSet.has(ck.k) ? "✅" : "⬜"} ${ck.s}</span>`).join("")}</div>
@@ -2215,9 +2224,11 @@ ${lm?.noticeDueDate || lm?.noticeRpadOffice ? `<div>📮 <strong>नोटीस
 ${lm?.preSuitInterestWaived ? `<div class="warn-text">ℹ️ <strong>Pre-Suit व्याज:</strong> दावा दाखल करण्यापूर्वीचे व्याज माफ (Waived)</div>` : ""}
 <div style="margin-top:6px"><button type="button" class="primary xs" data-stop-open="1" data-ic-dossier="${esc(c.id)}">✏️ पूर्ण डॉसियर एडिट करा</button></div></div></details>`;
         })()}
+${(() => { if (!c.courtInterestPct)
+            return ""; const d = getCaseDecreeSummary(c); return `<div class="meta-box row-between" style="margin:5px 0;padding:5px 8px;border-left:3px solid #fbbf24;font-size:.69rem"><span>⚖️ <b>दरमहा व्याज: +₹${Math.round(d.monthlyInterest).toLocaleString("en-IN")}/म</b> (+₹${d.dailyInterest.toFixed(1)}/दि)</span><b style="color:#34d399">बाकी: ₹${Math.round(d.netBalance).toLocaleString("en-IN")}</b></div>`; })()}
 <div class="row" style="gap:5px;flex-wrap:wrap;margin-top:6px">
 ${c.cnr ? `<button type="button" class="primary xs" data-stop-open="1" data-ic-sync="${esc(c.id)}">🔄 Sync eCourts</button>` : ""}
-<button type="button" class="teal xs" data-stop-open="1" data-ic-brief="${esc(c.id)}">📤 WhatsApp Brief</button>
+<button type="button" class="teal xs" data-stop-open="1" data-ic-brief="${esc(c.id)}">📤 WhatsApp Brief</button><button type="button" class="xs" data-stop-open="1" data-ic-decree="${esc(c.id)}" style="background:rgba(245,158,11,.18);border-color:rgba(251,191,36,.45);color:#fbbf24">⚖️ Judgment / व्याज हिशोब</button>
 ${vcUrl ? `<a href="${esc(vcUrl)}" target="_blank" rel="noopener" data-stop-open="1" class="pill-btn active" style="text-decoration:none;font-size:.68rem;padding:3px 7px">🎥 VC जॉईन</a>` : ""}
 ${c.cnr ? `<a href="https://services.ecourts.gov.in/ecourtindia_v6/" target="_blank" rel="noopener" data-stop-open="1" class="pill-btn" style="text-decoration:none;font-size:.68rem;padding:3px 7px">🌐 eCourts</a>` : ""}
 <button type="button" class="warn xs" data-stop-open="1" data-ic-edit="${esc(c.id)}">✏️ एडिट</button><button type="button" class="success xs" data-stop-open="1" data-c-pdf="${esc(c.id)}">🖨️ PDF</button><button type="button" class="xs" data-stop-open="1" data-ic-full="${esc(c.id)}">🔍 पूर्ण पान</button><button type="button" class="danger xs" data-stop-open="1" data-ic-del="${esc(c.id)}">🗑️</button></div>
@@ -2379,9 +2390,16 @@ ${callNum.length >= 10 ? `<button type="button" class="case-date-btn" style="pad
 ${(c.caseNo || c.courtName || c.cnr) ? `<div class="case-docket-sub" data-stop-open="1" data-c-copy="${esc(c.cnr || c.caseNo || "")}" title="कॉपी करण्यासाठी टॅप करा">${esc([c.caseNo || c.cnr, c.courtName].filter(Boolean).join(" • "))}</div>` : ""}
 <div class="case-pills-row">
 ${prioBadge}
-${c.legalMeta?.licenseNo
-                ? `<button type="button" class="case-mini-pill p-lic" data-stop-open="1" data-c-lic="${esc(c.id)}">🪪 ${esc(c.legalMeta.licenseNo)}</button>`
-                : `<button type="button" class="case-mini-pill p-lic-empty" data-stop-open="1" data-c-lic="${esc(c.id)}">🪪 + परवाना क्र.</button>`}
+${(() => {
+                const lm = resolveCaseLicense(c);
+                if (lm.status === "exact")
+                    return `<button type="button" class="case-mini-pill p-lic" data-stop-open="1" data-c-lic="${esc(c.id)}">🪪 ${esc(lm.resolved)}</button>${lm.sec13Alert ? `<button type="button" class="case-mini-pill" data-stop-open="1" data-c-lic="${esc(c.id)}" style="color:#fbbf24!important;border-color:rgba(251,191,36,.45)!important" title="${esc(lm.sec13Alert)}">⚠️ Sec 13</button>` : ""}`;
+                if (lm.status === "autocorrect")
+                    return `<button type="button" class="case-mini-pill p-lic" data-stop-open="1" data-c-lic="${esc(c.id)}" style="color:#34d399!important;border-color:rgba(52,211,153,.45)!important" title="ऑटो-करेक्ट (${esc(lm.raw)} → ${esc(lm.resolved)})">🪪 ${esc(lm.resolved)} ✨</button>${lm.sec13Alert ? `<button type="button" class="case-mini-pill" data-stop-open="1" data-c-lic="${esc(c.id)}" style="color:#fbbf24!important;border-color:rgba(251,191,36,.45)!important" title="${esc(lm.sec13Alert)}">⚠️ Sec 13</button>` : ""}`;
+                if (lm.status === "alert")
+                    return `<button type="button" class="case-mini-pill" data-stop-open="1" data-c-lic="${esc(c.id)}" style="color:#fca5a5!important;border-color:rgba(248,113,113,.55)!important;background:rgba(239,68,68,.15)!important" title="५०% पेक्षा जास्त फरक — तपासा">⚠️ ${esc(lm.raw)}?</button>`;
+                return `<button type="button" class="case-mini-pill p-lic-empty" data-stop-open="1" data-c-lic="${esc(c.id)}">🪪 + परवाना क्र.</button>`;
+            })()}
 <span class="case-mini-pill p-type">${esc(CASE_TYPE_LABELS[c.caseType] || c.caseType)}</span>
 ${c.status === "closed" ? `<span class="case-mini-pill">निकाली</span>` : ""}${isCaseWithdrawn(c) ? `<span class="case-mini-pill" style="color:#fbbf24!important">🚫 मागे</span>` : ""}${getCaseRecoveryAmt(c) > 0 ? `<span class="case-mini-pill" style="color:#34d399!important">🟢 ${esc(fmtInr(getCaseRecoveryAmt(c)))}</span>` : ""}${casesFilter === "missing" ? getMissingCaseFields(c).map((m) => `<span class="case-mini-pill" style="color:#fca5a5!important">⚠ ${esc(m)}</span>`).join("") : ""}
 ${(() => { const dc = (c.courtDocs?.length || 0) + importsFor(c).length; return dc > 0 ? `<span class="case-mini-pill" style="color:#60a5fa!important;border-color:rgba(96,165,250,.32)!important">📄 ${dc}</span>` : ""; })()}
@@ -2402,7 +2420,8 @@ ${showMoreCaseTabs || !["summary", "docs", "vasuli", "finance", "hearings"].incl
         }).join("")
         : `<div class="muted" style="text-align:center;padding:24px">या फिल्टरमध्ये कोणतीही केस नाही. वरच्या <strong>➕ नवीन</strong> किंवा <strong>🔄 अपलोड/Sync</strong> टॅबमधून केसेस जोडा.</div>`;
     return `
-${(() => { const s = (f) => casesFilter === f ? ' style="cursor:pointer;border:1.5px solid #60a5fa!important"' : ' style="cursor:pointer"'; return `<div class="cases-kpi-grid" style="grid-template-columns:repeat(5,minmax(0,1fr))!important"><div class="cases-kpi-tile" data-cf="all"${s("all")}><div class="cases-kpi-lbl">डॅशबोर्ड</div><span class="cases-kpi-val v-green">${openCases.length}</span></div><div class="cases-kpi-tile" data-cf="active"${s("active")}><div class="cases-kpi-lbl">चालू</div><span class="cases-kpi-val v-white">${totals.activeCount}</span></div><div class="cases-kpi-tile" data-cf="userClosed"${s("userClosed")}><div class="cases-kpi-lbl">🔒 बंद खाते</div><span class="cases-kpi-val" style="color:#fbbf24">${userClosedCount}</span></div><div class="cases-kpi-tile k-claim" data-cf="claim"${s("claim")}><div class="cases-kpi-lbl">एकूण दावा</div><span class="cases-kpi-val v-blue">${esc(formatPaiseInr(openClaimPaise))}</span></div>${(() => { const vp = computePortfolioVasuliTotals(casesCache); return `<div class="cases-kpi-tile" id="ccVasuliHubTile" style="cursor:pointer;border:1px solid rgba(52,211,153,.4)!important"><div class="cases-kpi-lbl">वसुली 🏛️</div><span class="cases-kpi-val" style="color:#34d399">${esc(formatPaiseInr(toPaise(vp.withdrawnTotal)))}</span><div style="font-size:.58rem;color:#fbbf24;font-weight:700;margin-top:1px">कोर्टात: ${esc(formatPaiseInr(toPaise(vp.courtPendingTotal)))}</div></div>`; })()}</div>`; })()}<div class="cases-action-row"><button type="button" class="cases-act-pdf" id="ccFiles" style="flex:1.25!important">📄 Smart PDF</button><button type="button" class="cases-act-cause" id="ccBooksBtn" style="flex:.9!important;border-color:rgba(96,165,250,.45)!important;color:#93c5fd!important;background:rgba(59,130,246,.14)!important">📚 Books</button><button type="button" class="cases-act-cause" id="ccQuickCauseBtn" style="flex:1!important">☰ कॉज</button><button type="button" class="cases-act-cause" id="ccProHubBtn" style="flex:.85!important;color:#fbbf24!important;border-color:rgba(251,191,36,.4)!important">🚀 Pro</button></div><div class="cases-sticky-bar"><div class="cases-search-pill"><span style="color:#64748b;font-size:.82rem;flex:0 0 auto">🔍</span><input type="text" id="ccSearchInp" value="${esc(casesSearch)}" placeholder="केस, नाव, CNR, कोर्ट किंवा वकील शोधा..." />
+${(() => { const s = (f) => casesFilter === f ? ' style="cursor:pointer;border:1.5px solid #60a5fa!important"' : ' style="cursor:pointer"'; return `<div class="cases-kpi-grid" style="grid-template-columns:repeat(5,minmax(0,1fr))!important"><div class="cases-kpi-tile" data-cf="all"${s("all")}><div class="cases-kpi-lbl">डॅशबोर्ड</div><span class="cases-kpi-val v-green">${openCases.length}</span></div><div class="cases-kpi-tile" data-cf="active"${s("active")}><div class="cases-kpi-lbl">चालू</div><span class="cases-kpi-val v-white">${totals.activeCount}</span></div><div class="cases-kpi-tile" data-cf="userClosed"${s("userClosed")}><div class="cases-kpi-lbl">🔒 बंद खाते</div><span class="cases-kpi-val" style="color:#fbbf24">${userClosedCount}</span></div><div class="cases-kpi-tile k-claim" data-cf="claim"${s("claim")}><div class="cases-kpi-lbl">एकूण दावा</div><span class="cases-kpi-val v-blue">${esc(formatPaiseInr(openClaimPaise))}</span></div>${(() => { const vp = computePortfolioVasuliTotals(casesCache); return `<div class="cases-kpi-tile" id="ccVasuliHubTile" style="cursor:pointer;border:1px solid rgba(52,211,153,.4)!important"><div class="cases-kpi-lbl">वसुली 🏛️</div><span class="cases-kpi-val" style="color:#34d399">${esc(formatPaiseInr(toPaise(vp.withdrawnTotal)))}</span><div style="font-size:.58rem;color:#fbbf24;font-weight:700;margin-top:1px">कोर्टात: ${esc(formatPaiseInr(toPaise(vp.courtPendingTotal)))}</div></div>`; })()}</div>`; })()}<div class="cases-action-row"><button type="button" class="cases-act-pdf" id="ccFiles" style="flex:1.25!important">📄 Smart PDF</button><button type="button" class="cases-act-cause" id="ccBooksBtn" style="flex:.9!important;border-color:rgba(96,165,250,.45)!important;color:#93c5fd!important;background:rgba(59,130,246,.14)!important">📚 Books</button>${(() => { const u = getUrgentLicenseAlerts().length; return `<button type="button" class="cases-act-cause" id="ccLicVaultBtn" style="flex:.95!important;border-color:rgba(52,211,153,.45)!important;color:#34d399!important;background:rgba(16,185,129,.12)!important">🪪 परवाना${u ? ` <span style="color:#f87171">(${u})</span>` : ""}</button>`; })()}<button type="button" class="cases-act-cause" id="ccQuickCauseBtn" style="flex:1!important">☰ कॉज</button><button type="button" class="cases-act-cause" id="ccProHubBtn" style="flex:.85!important;color:#fbbf24!important;border-color:rgba(251,191,36,.4)!important">🚀 Pro</button></div>${(() => { const u = getUrgentLicenseAlerts(); if (!u.length)
+        return ""; return `<div id="ccLicUrgentBar" style="cursor:pointer;margin:0 0 7px;padding:7px 10px;border-radius:10px;background:rgba(239,68,68,.12);border:1px solid rgba(248,113,113,.4);font-size:.71rem;display:flex;justify-content:space-between;align-items:center;gap:6px"><span style="color:#fca5a5;font-weight:700">🪪 ${esc(u[0].lic.licenseNo)}: ${esc(u[0].badge.text)}${u.length > 1 ? ` (+${u.length - 1})` : ""}</span><span style="color:#60a5fa;font-weight:800;white-space:nowrap">तपासा ›</span></div>`; })()}<div class="cases-sticky-bar"><div class="cases-search-pill"><span style="color:#64748b;font-size:.82rem;flex:0 0 auto">🔍</span><input type="text" id="ccSearchInp" value="${esc(casesSearch)}" placeholder="केस, नाव, CNR, कोर्ट किंवा वकील शोधा..." />
 ${casesSearch ? `<button type="button" id="ccSearchClr" class="cases-sort-inline" style="border-left:none!important;padding:0 6px!important">✕</button>` : ""}
 <button type="button" id="ccSortBtn" class="cases-sort-inline ${casesSort !== "date" ? "active" : ""}">⇅ ${casesSort === "date" ? "तारीख" : casesSort === "claim" ? "दावा" : "नाव"}</button></div><div class="cases-filter-strip"><button type="button" class="cases-f-pill ${casesFilter === "all" ? "active" : ""}" data-cf="all">सर्व <span class="cases-f-cnt">${openCases.length}</span></button><button type="button" class="cases-f-pill ${casesFilter === "active" ? "active" : ""}" data-cf="active"><span class="cases-dot" style="background:#34d399"></span>चालू <span class="cases-f-cnt">${totals.activeCount}</span></button><button type="button" class="cases-f-pill ${casesFilter === "upcoming7" ? "active" : ""}" data-cf="upcoming7">७ दिवस <span class="cases-f-cnt">${totals.upcoming7Count}</span></button><button type="button" class="cases-f-pill ${casesFilter === "awaiting" ? "active" : ""}" data-cf="awaiting"><span class="cases-dot" style="background:#f87171"></span>प्रलंबित <span class="cases-f-cnt">${awaitingCount}</span></button><button type="button" class="cases-f-pill ${casesFilter === "ni138" ? "active" : ""}" data-cf="ni138">138 चेक</button><button type="button" class="cases-f-pill ${casesFilter === "closed" ? "active" : ""}" data-cf="closed">निकाली <span class="cases-f-cnt">${closedCount}</span></button>${(() => { const uc = casesCache.filter((x) => x.userClosed).length; return `<button type="button" class="cases-f-pill ${casesFilter === "userClosed" ? "active" : ""}" data-cf="userClosed" style="${casesFilter === "userClosed" ? "" : "border-color:rgba(248,113,113,.38)!important;color:#fca5a5!important"}">🔒 बंद खाते <span class="cases-f-cnt">${uc}</span></button>`; })()}</div></div>
 ${(() => {
@@ -2533,7 +2552,12 @@ function closeCourtCasesWorkspace() {
     maskSensitiveCaseView = false;
     casesSort = "date";
 }
+let _licSyncedUid = "";
 async function refreshWorkspace(redraw = true) {
+    if (workspaceUid && _licSyncedUid !== workspaceUid) {
+        _licSyncedUid = workspaceUid;
+        void syncLicensesFromCloud(workspaceUid).then(() => renderWorkspaceDom(false));
+    }
     const ticket = ++refreshTicket;
     if (!workspaceUid)
         return;
@@ -2714,6 +2738,9 @@ ${!selectedCase ? `
         shell.querySelector("#ccTopNewBtn")?.addEventListener("click", () => openCaseFormModal());
         shell.querySelector("#ccFiles")?.addEventListener("click", () => void launchFiles());
         shell.querySelector("#ccBooksBtn")?.addEventListener("click", () => openStatutoryBooksWorkspace(casesCache, "balance"));
+        const openVault = () => openLicenseVaultModal(workspaceUid, casesCache, async (u) => { await saveCourtCase(workspaceUid, u); }, async () => { await refreshWorkspace(); });
+        shell.querySelector("#ccLicVaultBtn")?.addEventListener("click", openVault);
+        shell.querySelector("#ccLicUrgentBar")?.addEventListener("click", openVault);
         shell.querySelectorAll("[data-open-book]").forEach((btn) => btn.addEventListener("click", () => openStatutoryBooksWorkspace(casesCache, btn.getAttribute("data-open-book") || "balance")));
         shell.querySelector("#ccQuickCauseBtn")?.addEventListener("click", () => { activeOsTab = "calendar"; selectedCaseId = null; renderWorkspaceDom(true); });
         shell.querySelector("#ccTopSmartPdfBtn")?.addEventListener("click", () => openSmartLegalPdfModal());
@@ -2824,23 +2851,22 @@ ${!selectedCase ? `
         });
     });
     shell.querySelectorAll("[data-c-lic]").forEach((btn) => {
-        btn.addEventListener("click", async (e) => {
+        btn.addEventListener("click", (e) => {
             e.stopPropagation();
             const id = btn.getAttribute("data-c-lic") || "";
             const c = casesCache.find((x) => x.id === id);
             if (!c)
                 return;
-            const entered = prompt("परवाना क्रमांक (License No.) टाका:", c.legalMeta?.licenseNo || "");
-            if (entered === null)
-                return;
-            const clean = entered.trim().toUpperCase();
-            await saveCourtCase(workspaceUid, {
-                ...c,
-                legalMeta: { ...(c.legalMeta || {}), licenseNo: clean || undefined },
-                updatedAt: new Date().toISOString(),
-            });
-            showToast(clean ? `🪪 परवाना क्र. सेव्ह: ${clean}` : "परवाना क्र. काढला", "ok");
-            await refreshWorkspace();
+            openCaseLicensePickerModal(workspaceUid, c, async (u) => { await saveCourtCase(workspaceUid, u); }, async () => { await refreshWorkspace(); }, () => openLicenseVaultModal(workspaceUid, casesCache, async (u) => { await saveCourtCase(workspaceUid, u); }, async () => { await refreshWorkspace(); }));
+        });
+    });
+    shell.querySelectorAll("[data-c-lic-copy]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const lid = btn.getAttribute("data-c-lic-copy") || "";
+            const lic = getSavedLicenses().find((x) => x.id === lid);
+            if (lic)
+                void viewOrPrintLicenseCopy(workspaceUid, lic);
         });
     });
     shell.querySelectorAll("[data-c-wa]").forEach((btn) => {
@@ -2922,6 +2948,12 @@ ${!selectedCase ? `
         });
     });
     shell.querySelectorAll("[data-ic-call]").forEach((btn) => btn.addEventListener("click", () => triggerCall(btn.getAttribute("data-ic-call"))));
+    shell.querySelectorAll("[data-ic-decree]").forEach((b) => b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const c = casesCache.find((x) => x.id === b.getAttribute("data-ic-decree"));
+        if (c)
+            openDecreeCalculatorModal(c, async (u) => { await saveCourtCase(workspaceUid, u); }, async () => { await refreshWorkspace(); });
+    }));
     shell.querySelectorAll("[data-ic-brief]").forEach((btn) => btn.addEventListener("click", () => { const c = byId(btn.getAttribute("data-ic-brief")); if (c)
         sendCaseWhatsAppBrief(c); }));
     shell.querySelectorAll("[data-ic-edit]").forEach((btn) => btn.addEventListener("click", () => { const c = byId(btn.getAttribute("data-ic-edit")); if (c)

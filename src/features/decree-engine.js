@@ -1,0 +1,224 @@
+import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
+const fmtInr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
+const fmtInr2 = (n) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+export function getTodayIso() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+export function fmtDmy(iso) {
+    const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || "-";
+}
+export function computeDecreeBreakdown(inp) {
+    const principal = Math.max(0, Number(inp.principal) || 0);
+    const courtCosts = Math.max(0, Number(inp.courtCosts) || 0);
+    const ratePct = Math.max(0, Number(inp.ratePct) || 0);
+    const recovered = Math.max(0, Number(inp.recovered) || 0);
+    const sMs = inp.startDate ? Date.parse(`${inp.startDate}T00:00:00Z`) : NaN;
+    const eMs = inp.asOfDate ? Date.parse(`${inp.asOfDate}T00:00:00Z`) : Date.now();
+    const days = Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs ? Math.floor((eMs - sMs) / 86400000) : 0;
+    const years = Math.floor(days / 365), remAfterY = days % 365, months = Math.floor(remAfterY / 30), remDays = remAfterY % 30;
+    let interestTotal = 0;
+    if (principal > 0 && ratePct > 0 && days > 0) {
+        if (inp.mode === "compound_yearly") {
+            interestTotal = principal * (Math.pow(1 + ratePct / 100, days / 365) - 1);
+        }
+        else {
+            const pPaise = BigInt(Math.round(principal * 100));
+            const rBps = BigInt(Math.round(ratePct * 100));
+            interestTotal = Number((pPaise * rBps * BigInt(days)) / 3650000n) / 100;
+        }
+    }
+    const yearlyInterest = (principal * ratePct) / 100;
+    const monthlyInterest = yearlyInterest / 12;
+    const dailyInterest = yearlyInterest / 365;
+    const grossTotal = principal + courtCosts + interestTotal;
+    const netBalance = Math.max(0, grossTotal - recovered);
+    return { days, years, months, remDays, principal, courtCosts, interestTotal, dailyInterest, monthlyInterest, yearlyInterest, grossTotal, recovered, netBalance };
+}
+export function buildMonthlyPayoffSchedule(openingBalance, principalForSimple, ratePct, monthlyPayment, startIso, maxMonths = 24) {
+    const rows = [];
+    let bal = Math.max(0, openingBalance);
+    const pay = Math.max(0, monthlyPayment);
+    const baseDate = startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? new Date(`${startIso}T00:00:00`) : new Date();
+    const monthlySimple = (Math.max(0, principalForSimple) * Math.max(0, ratePct)) / 1200;
+    const neverClears = pay > 0 && ratePct > 0 && pay <= monthlySimple && bal > pay;
+    let totalFutureInterest = 0, monthsToClear = bal <= 0 ? 0 : null;
+    const limit = pay > 0 ? Math.min(120, Math.max(maxMonths, 60)) : maxMonths;
+    for (let i = 1; i <= limit && bal > 0.5; i++) {
+        const dt = new Date(baseDate.getFullYear(), baseDate.getMonth() + i, 1);
+        const label = dt.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+        const mInt = ratePct > 0 ? Math.min(monthlySimple, (bal * ratePct) / 1200) : 0;
+        totalFutureInterest += mInt;
+        const due = bal + mInt;
+        const actualPay = pay > 0 ? Math.min(due, pay) : 0;
+        const closing = Math.max(0, due - actualPay);
+        if (rows.length < maxMonths)
+            rows.push({ monthNo: i, monthLabel: label, openingBalance: bal, monthlyInterest: mInt, payment: actualPay, closingBalance: closing });
+        bal = closing;
+        if (bal <= 0.5 && monthsToClear === null) {
+            monthsToClear = i;
+            break;
+        }
+        if (neverClears && i >= 12)
+            break;
+    }
+    return { rows, monthsToClear, neverClears, totalFutureInterest };
+}
+export function getCaseDecreeSummary(c, asOfDate = getTodayIso()) {
+    const lm = (c.legalMeta || {});
+    return computeDecreeBreakdown({
+        principal: Number(c.decreePrincipal || c.claimAmount || 0),
+        courtCosts: Number(lm.decreeCosts || c.courtFeePaid || 0),
+        ratePct: Number(c.courtInterestPct || 0),
+        startDate: c.courtInterestStartDate || c.filingDate || c.decreeDate || "",
+        asOfDate,
+        recovered: Number(c.recoveredTotal || 0),
+        mode: lm.interestCalcMode === "compound_yearly" ? "compound_yearly" : "simple"
+    });
+}
+export function renderEditFormDecreeSectionHtml(existing) {
+    const lm = (existing?.legalMeta || {});
+    const prin = existing?.decreePrincipal || existing?.claimAmount || "";
+    const cost = lm.decreeCosts ?? (existing?.courtFeePaid || "");
+    const rate = existing?.courtInterestPct || "";
+    const dDate = existing?.decreeDate || "";
+    const iStart = existing?.courtInterestStartDate || existing?.filingDate || "";
+    const mode = lm.interestCalcMode === "compound_yearly" ? "compound_yearly" : "simple";
+    return `<div class="meta-box" style="margin:8px 0;border:1px solid rgba(251,191,36,.42);background:rgba(245,158,11,.06)">
+    <div style="font-weight:800;font-size:.78rem;color:#fbbf24;margin-bottom:6px">⚖️ Judgment / Decree व कोर्ट व्याज कॅल्क्युलेटर</div>
+    <div class="grid-2"><div class="field-group"><label for="cfDecreePrin">Judgment / डिक्री रक्कम (₹)</label><input type="number" id="cfDecreePrin" value="${esc(prin)}" placeholder="मंजूर रक्कम" /></div><div class="field-group"><label for="cfDecreeDate">Judgment / निकाल तारीख</label><input type="date" id="cfDecreeDate" value="${esc(dDate)}" /></div></div>
+    <div class="grid-2" style="margin-top:5px">
+      <div class="field-group"><label for="cfDecreeRate">कोर्ट व्याज दर (% वार्षिक)</label><input type="number" step="0.25" id="cfDecreeRate" value="${esc(rate)}" placeholder="उदा. 6, 9, 12, 18" /><div class="row" style="gap:4px;margin-top:4px"><button type="button" class="xs" data-cf-rate="6">6%</button><button type="button" class="xs" data-cf-rate="9">9%</button><button type="button" class="xs" data-cf-rate="12">12%</button><button type="button" class="xs" data-cf-rate="18">18%</button></div></div>
+      <div class="field-group"><label for="cfIntStart">व्याज कोणत्या तारखेपासून?</label><input type="date" id="cfIntStart" value="${esc(iStart)}" /><div class="row" style="gap:4px;margin-top:4px"><button type="button" class="xs" id="cfStartFiling">दाखल तारीख</button><button type="button" class="xs" id="cfStartDecree">निकाल तारीख</button></div></div>
+    </div>
+    <div class="grid-2" style="margin-top:5px"><div class="field-group"><label for="cfDecreeCost">कोर्ट मंजूर खर्च / Cost (₹)</label><input type="number" id="cfDecreeCost" value="${esc(cost)}" placeholder="कोर्ट फी + खर्च" /></div><div class="field-group"><label for="cfIntMode">व्याज पद्धत</label><select id="cfIntMode"><option value="simple" ${mode === "simple" ? "selected" : ""}>सरळ व्याज (Simple)</option><option value="compound_yearly" ${mode === "compound_yearly" ? "selected" : ""}>चक्रवाढ (Yearly)</option></select></div></div>
+    <div id="cfDecreeLiveBox" class="meta-box" style="margin-top:7px;font-size:.72rem;background:#0c111b;border-left:3px solid #34d399;line-height:1.5"></div>
+  </div>`;
+}
+export function bindEditFormDecreeLiveCalc(card, existing) {
+    const prinEl = card.querySelector("#cfDecreePrin"), claimEl = card.querySelector("#cfClaim");
+    const rateEl = card.querySelector("#cfDecreeRate"), startEl = card.querySelector("#cfIntStart");
+    const decDateEl = card.querySelector("#cfDecreeDate"), filingEl = card.querySelector("#cfFiling");
+    const costEl = card.querySelector("#cfDecreeCost"), modeEl = card.querySelector("#cfIntMode");
+    const box = card.querySelector("#cfDecreeLiveBox");
+    if (!box)
+        return;
+    const update = () => {
+        const p = Number(prinEl?.value || claimEl?.value || 0), r = Number(rateEl?.value || 0), c = Number(costEl?.value || 0);
+        const st = startEl?.value || filingEl?.value || "", md = (modeEl?.value === "compound_yearly" ? "compound_yearly" : "simple");
+        const res = computeDecreeBreakdown({ principal: p, courtCosts: c, ratePct: r, startDate: st, asOfDate: getTodayIso(), recovered: Number(existing?.recoveredTotal || 0), mode: md });
+        if (!p && !r) {
+            box.innerHTML = `<span class="muted">Judgment रक्कम, व्याज दर व सुरू तारीख टाकताच आजपर्यंतची एकूण रक्कम व दरमहा व्याज येथे दिसेल.</span>`;
+            return;
+        }
+        box.innerHTML = `<div class="row-between"><span>📅 कालावधी (${esc(fmtDmy(st))} → आज):</span><b>${res.years}व ${res.months}म ${res.remDays}दि (${res.days} दि.)</b></div>
+      <div class="row-between"><span>📈 आजपर्यंतचे व्याज (${r}% p.a.):</span><b style="color:#fbbf24">+${esc(fmtInr(res.interestTotal))}</b></div>
+      <div class="row-between"><span>📆 दरमहा व्याज / दररोज:</span><b style="color:#60a5fa">+${esc(fmtInr(res.monthlyInterest))}/महिना <span class="muted">(+${esc(fmtInr2(res.dailyInterest))}/दि)</span></b></div>
+      <div class="row-between" style="margin-top:4px;padding-top:4px;border-top:1px dashed var(--border)"><span>💰 Judgment नंतर एकूण रक्कम:</span><b style="color:#34d399;font-size:.82rem">${esc(fmtInr(res.grossTotal))}</b></div>
+      ${res.recovered > 0 ? `<div class="row-between"><span>✅ वसुली वजा करून निव्वळ बाकी:</span><b style="color:#f87171">${esc(fmtInr(res.netBalance))}</b></div>` : ""}`;
+    };
+    card.querySelectorAll("[data-cf-rate]").forEach((b) => b.addEventListener("click", () => { if (rateEl) {
+        rateEl.value = b.getAttribute("data-cf-rate") || "";
+        update();
+    } }));
+    card.querySelector("#cfStartFiling")?.addEventListener("click", () => { if (startEl && filingEl?.value) {
+        startEl.value = filingEl.value;
+        update();
+    }
+    else
+        showToast("आधी दाखल तारीख भरा", "err"); });
+    card.querySelector("#cfStartDecree")?.addEventListener("click", () => { if (startEl && decDateEl?.value) {
+        startEl.value = decDateEl.value;
+        update();
+    }
+    else
+        showToast("आधी Judgment तारीख भरा", "err"); });
+    [prinEl, claimEl, rateEl, startEl, decDateEl, filingEl, costEl, modeEl].forEach((el) => { el?.addEventListener("input", update); el?.addEventListener("change", update); });
+    update();
+}
+export function openDecreeCalculatorModal(c, onSaveCase, onDone) {
+    const lm = (c.legalMeta || {});
+    let principal = Number(c.decreePrincipal || c.claimAmount || 0), courtCosts = Number(lm.decreeCosts || c.courtFeePaid || 0);
+    let ratePct = Number(c.courtInterestPct || 9), startDate = c.courtInterestStartDate || c.filingDate || c.decreeDate || "";
+    let decreeDate = c.decreeDate || "", asOfDate = getTodayIso();
+    let mode = lm.interestCalcMode === "compound_yearly" ? "compound_yearly" : "simple";
+    let monthlyCut = Number(c.monthlySalaryAmount || 0);
+    const recovered = Number(c.recoveredTotal || 0);
+    const render = () => {
+        const res = computeDecreeBreakdown({ principal, courtCosts, ratePct, startDate, asOfDate, recovered, mode });
+        const proj = buildMonthlyPayoffSchedule(res.netBalance, principal, ratePct, monthlyCut, asOfDate, 24);
+        openModal("decreeCalcModal", `
+      <div class="modal-head"><h3>⚖️ Judgment व कोर्ट व्याज हिशोब — ${esc(c.borrowerName)}</h3><button type="button" class="sm" id="dcX">✕</button></div>
+      <div class="grid-2" style="margin-bottom:6px"><div class="field-group"><label>Judgment / डिक्री मुद्दल (₹)</label><input type="number" id="dcPrin" value="${principal}" /></div><div class="field-group"><label>कोर्ट मंजूर खर्च / Cost (₹)</label><input type="number" id="dcCost" value="${courtCosts}" /></div></div>
+      <div class="grid-3" style="margin-bottom:6px"><div class="field-group"><label>व्याज दर (% p.a.)</label><input type="number" step="0.25" id="dcRate" value="${ratePct}" /></div><div class="field-group"><label>व्याज सुरू तारीख</label><input type="date" id="dcStart" value="${esc(startDate)}" /></div><div class="field-group"><label>हिशोब तारीख</label><input type="date" id="dcAsOf" value="${esc(asOfDate)}" /></div></div>
+      <div class="grid-2" style="margin-bottom:8px"><div class="field-group"><label>Judgment / निकाल तारीख</label><input type="date" id="dcDecDate" value="${esc(decreeDate)}" /></div><div class="field-group"><label>पद्धत</label><select id="dcMode"><option value="simple" ${mode === "simple" ? "selected" : ""}>सरळ व्याज (Simple)</option><option value="compound_yearly" ${mode === "compound_yearly" ? "selected" : ""}>चक्रवाढ (Yearly)</option></select></div></div>
+      <div class="meta-box" style="border-left:3px solid #34d399;margin-bottom:8px;font-size:.74rem;line-height:1.55">
+        <div class="row-between"><span>📅 कालावधी (${esc(fmtDmy(startDate))} → ${esc(fmtDmy(asOfDate))}):</span><b>${res.years}व ${res.months}म ${res.remDays}दि (${res.days} दि.)</b></div>
+        <div class="row-between"><span>🏛️ डिक्री मुद्दल + कोर्ट खर्च:</span><b>${esc(fmtInr(res.principal))} + ${esc(fmtInr(res.courtCosts))}</b></div>
+        <div class="row-between"><span>📈 एकूण कोर्ट व्याज (${ratePct}% p.a.):</span><b style="color:#fbbf24">+${esc(fmtInr(res.interestTotal))}</b></div>
+        <div class="row-between"><span>📆 दरमहा वाढणारे व्याज / दररोज:</span><b style="color:#60a5fa">+${esc(fmtInr(res.monthlyInterest))}/म (+${esc(fmtInr2(res.dailyInterest))}/दि)</b></div>
+        <div class="row-between" style="margin-top:4px;padding-top:4px;border-top:1px solid var(--border)"><span>💰 एकूण Judgment रक्कम:</span><b style="color:#34d399;font-size:.86rem">${esc(fmtInr(res.grossTotal))}</b></div>
+        <div class="row-between"><span>✅ आतापर्यंतची वसुली:</span><b style="color:#34d399">-${esc(fmtInr(res.recovered))}</b></div>
+        <div class="row-between"><span>🔴 निव्वळ बाकी (वसूलपात्र):</span><b style="color:#f87171;font-size:.9rem">${esc(fmtInr(res.netBalance))}</b></div>
+      </div>
+      <div class="meta-box" style="margin-bottom:8px;font-size:.73rem;border-left:3px solid #60a5fa">
+        <div class="row-between" style="margin-bottom:6px"><b>📊 दरमहा पगार कटिंग / हप्ता प्लॅनर</b><input type="number" id="dcMonthlyPay" value="${monthlyCut || ""}" placeholder="दरमहा ₹ (उदा. 8500)" style="width:140px;padding:4px 7px;font-size:.75rem" /></div>
+        ${proj.neverClears ? `<div style="color:#f87171;font-weight:700;margin-bottom:5px">⚠️ दरमहा वसुली (${esc(fmtInr(monthlyCut))}) मासिक व्याजापेक्षा (${esc(fmtInr(res.monthlyInterest))}) कमी/समान आहे!</div>` : ""}
+        ${monthlyCut > 0 && proj.monthsToClear !== null ? `<div style="color:#34d399;font-weight:700;margin-bottom:5px">✅ दरमहा ${esc(fmtInr(monthlyCut))} ने केस <b>${proj.monthsToClear} महिन्यांत</b> पूर्ण फिटेल (पुढील व्याज: ${esc(fmtInr(proj.totalFutureInterest))}).</div>` : ""}
+        <div style="max-height:175px;overflow:auto"><table class="data-tbl" style="font-size:.67rem;margin-top:2px"><thead><tr><th>महिना</th><th>बाकी</th><th>+व्याज</th><th>-वसुली</th><th>शिल्लक</th></tr></thead><tbody>
+          ${proj.rows.slice(0, 18).map((r) => `<tr><td>${esc(r.monthLabel)}</td><td>${esc(fmtInr(r.openingBalance))}</td><td style="color:#fbbf24">+${esc(fmtInr(r.monthlyInterest))}</td><td style="color:#34d399">${r.payment ? `-${esc(fmtInr(r.payment))}` : "-"}</td><td><b>${esc(fmtInr(r.closingBalance))}</b></td></tr>`).join("")}
+        </tbody></table></div>
+      </div>
+      <div class="row" style="gap:6px"><button type="button" class="success sm" id="dcSave" style="flex:1">💾 सेव्ह करा</button><button type="button" class="primary sm" id="dcPdf">🖨️ A4 PDF</button><button type="button" class="teal sm" id="dcWa">📲 WhatsApp</button></div>
+    `, {
+            onAfterRender: (card) => {
+                if (!card)
+                    return;
+                card.querySelector("#dcX")?.addEventListener("click", () => closeModal("decreeCalcModal"));
+                const sync = () => {
+                    principal = Number(card.querySelector("#dcPrin")?.value || 0);
+                    courtCosts = Number(card.querySelector("#dcCost")?.value || 0);
+                    ratePct = Number(card.querySelector("#dcRate")?.value || 0);
+                    startDate = card.querySelector("#dcStart")?.value || "";
+                    asOfDate = card.querySelector("#dcAsOf")?.value || getTodayIso();
+                    decreeDate = card.querySelector("#dcDecDate")?.value || "";
+                    mode = card.querySelector("#dcMode")?.value === "compound_yearly" ? "compound_yearly" : "simple";
+                    monthlyCut = Number(card.querySelector("#dcMonthlyPay")?.value || 0);
+                    render();
+                };
+                ["#dcPrin", "#dcCost", "#dcRate", "#dcStart", "#dcAsOf", "#dcDecDate", "#dcMode", "#dcMonthlyPay"].forEach((s) => card.querySelector(s)?.addEventListener("change", sync));
+                card.querySelector("#dcSave")?.addEventListener("click", async () => {
+                    const btn = card.querySelector("#dcSave");
+                    btn.disabled = true;
+                    btn.textContent = "⏳ सेव्ह...";
+                    try {
+                        await onSaveCase({ ...c, decreePrincipal: principal || undefined, courtInterestPct: ratePct || undefined, courtInterestStartDate: startDate || undefined, decreeDate: decreeDate || undefined, legalMeta: { ...(c.legalMeta || {}), decreeCosts: courtCosts, interestCalcMode: mode }, updatedAt: new Date().toISOString() });
+                        closeModal("decreeCalcModal");
+                        showToast("✅ Judgment व कोर्ट व्याज सेव्ह झाले!", "ok");
+                        await onDone();
+                    }
+                    catch (e) {
+                        btn.disabled = false;
+                        btn.textContent = "💾 सेव्ह करा";
+                        showToast(e instanceof Error ? e.message : "त्रुटी", "err");
+                    }
+                });
+                card.querySelector("#dcPdf")?.addEventListener("click", () => {
+                    const w = window.open("", "_blank");
+                    if (!w) {
+                        showToast("Popup Allow करा", "err");
+                        return;
+                    }
+                    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Decree Calculation — ${esc(c.borrowerName)}</title><style>@page{size:A4 portrait;margin:14mm}body{font-family:sans-serif;color:#111;font-size:12px;line-height:1.5}table{width:100%;border-collapse:collapse;margin-top:10px}th,td{border:1px solid #333;padding:6px 8px;text-align:left}th{background:#f1f5f9}.r{text-align:right}.tot{font-weight:700;background:#eef2ff}</style></head><body><h2>EXECUTION / DECREE INTEREST CALCULATION SHEET</h2><div><b>केस:</b> ${esc(c.caseNo || c.cnr || "-")} • <b>कोर्ट:</b> ${esc(c.courtName || "-")}</div><div><b>प्रतिवादी:</b> ${esc(c.borrowerName)} • <b>Judgment तारीख:</b> ${esc(fmtDmy(decreeDate))}</div><div><b>व्याज कालावधी:</b> ${esc(fmtDmy(startDate))} ते ${esc(fmtDmy(asOfDate))} (${res.days} दिवस)</div><table><thead><tr><th>तपशील</th><th class="r">रक्कम (₹)</th></tr></thead><tbody><tr><td>१) डिक्री मुद्दल</td><td class="r">${esc(fmtInr(res.principal))}</td></tr><tr><td>२) कोर्ट मंजूर खर्च</td><td class="r">${esc(fmtInr(res.courtCosts))}</td></tr><tr><td>३) कोर्ट व्याज @ ${ratePct}% p.a. (${res.days} दि.)</td><td class="r">${esc(fmtInr(res.interestTotal))}</td></tr><tr class="tot"><td>एकूण डिक्री रक्कम</td><td class="r">${esc(fmtInr(res.grossTotal))}</td></tr><tr><td>४) वजा: आजपर्यंतची वसुली</td><td class="r">-${esc(fmtInr(res.recovered))}</td></tr><tr class="tot"><td>निव्वळ वसूलपात्र बाकी</td><td class="r">${esc(fmtInr(res.netBalance))}</td></tr></tbody></table><div style="margin-top:10px"><b>पुढील चालू व्याज:</b> दरमहा <b>${esc(fmtInr(res.monthlyInterest))}</b> (दररोज <b>${esc(fmtInr2(res.dailyInterest))}</b>)</div><script>setTimeout(function(){window.print()},250)</script></body></html>`);
+                    w.document.close();
+                });
+                card.querySelector("#dcWa")?.addEventListener("click", () => {
+                    const msg = `⚖️ *Judgment / डिक्री हिशोब*\nप्रतिवादी: ${c.borrowerName}\nकेस क्र.: ${c.caseNo || c.cnr || "-"}\nकालावधी: ${fmtDmy(startDate)} ते ${fmtDmy(asOfDate)} (${res.days} दिवस)\n\n• डिक्री मुद्दल: ${fmtInr(res.principal)}\n• कोर्ट खर्च: ${fmtInr(res.courtCosts)}\n• कोर्ट व्याज (${ratePct}% p.a.): ${fmtInr(res.interestTotal)}\n• एकूण रक्कम: ${fmtInr(res.grossTotal)}\n• जमा वसुली: ${fmtInr(res.recovered)}\n• *निव्वळ बाकी: ${fmtInr(res.netBalance)}*\n• दरमहा वाढणारे व्याज: +${fmtInr(res.monthlyInterest)}/महिना`;
+                    window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, "_blank");
+                });
+            }
+        });
+    };
+    render();
+}
