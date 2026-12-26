@@ -1,9 +1,10 @@
 {
   "name": "vyaj-cases-app",
-  "version": "1.0.0",
+  "version": "2.5.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "tsc && node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "build:ts": "tsc",
     "build": "tsc && node scripts/build.mjs"

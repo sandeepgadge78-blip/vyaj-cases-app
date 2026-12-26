@@ -68,28 +68,27 @@ showToast("📊 Excel/CSV फाईल डाऊनलोड झाली.", "ok
 }
 export function downloadHearingsIcs(list: CourtCase[]): void {
 const upcoming = sortActiveCases(list.filter((c) => {
-if (c.status !== "active" || !c.nextHearingDate) return false;
+if (c.duplicateOf || c.userClosed || c.status !== "active" || !c.nextHearingDate) return false;
 const d = diffDaysFromToday(c.nextHearingDate);
 return d !== null && d >= 0;
 }));
 if (!upcoming.length) { showToast("कॅलेंडरसाठी कोणत्याही आगामी सुनावण्या नाहीत.", "err"); return; }
-const escIcs = (s: string) => s.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+const escIcs = (s: string) => s.replace(/\r/g,"").replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
 const events = upcoming.map((c) => {
 const ymd = (c.nextHearingDate || "").replace(/-/g, "");
 const vc = extractVcUrl(c);
-const desc = `CNR: ${c.cnr || "-"}\\nCase No: ${c.caseNo || "-"}\\nCourt: ${c.courtName || "-"}\\nStage: ${c.stage}${vc ? `\\nVC: ${vc}` : ""}`;
+const desc = `CNR: ${c.cnr || "-"}\nCase No: ${c.caseNo || "-"}\nCourt: ${c.courtName || "-"}\nStage: ${c.stage}${vc ? `\nVC: ${vc}` : ""}`;
 return [
 "BEGIN:VEVENT",
 `UID:vyaj-case-${c.id}-${ymd}@vyaj-aap`,
 `DTSTART;VALUE=DATE:${ymd}`,
 `SUMMARY:${escIcs(`⚖️ ${c.borrowerName} (${c.caseNo || c.cnr || "Court"})`)}`,
 `LOCATION:${escIcs(c.courtName || "")}`,
-`DESCRIPTION:${desc}`,
-"BEGIN:VALARM",
-"TRIGGER:-P1D",
-"ACTION:DISPLAY",
-`DESCRIPTION:${escIcs(`उद्या सुनावणी: ${c.borrowerName}`)}`,
-"END:VALARM",
+`DESCRIPTION:${escIcs(desc)}`,
+...[15,10,4].flatMap(hours=>[
+ "BEGIN:VALARM",`TRIGGER:-PT${hours}H`,"ACTION:DISPLAY",
+ `DESCRIPTION:${escIcs("उद्या सुनावणी · "+c.borrowerName)}`,"END:VALARM"
+]),
 "END:VEVENT"
 ].join("\r\n");
 }).join("\r\n");

@@ -31,8 +31,16 @@ async function minifyDir(dir) {
 await minifyDir(join(dest, "src"));
 await minifyDir(join(dest, "css"));
 
-const CACHE_VER = "2.1.2";
-const mainJsPath = join(dest, "src", "main.js");
-const mainJsCode = await readFile(mainJsPath, "utf8");
-await writeFile(mainJsPath, mainJsCode.replace(/(\.\/features\/[a-z0-9-]+\.js)(["'])/g, `$1?v=${CACHE_VER}$2`), "utf8");
-console.log("vyaj-cases-app v2.0 built & minified cleanly in dist/.");
+const version = JSON.parse(await readFile("package.json","utf8")).version;
+const html=await readFile(join(dest,"index.html"),"utf8");
+if(!html.includes("main.js?v="+version)||!(await readFile("src-ts/main.ts","utf8")).includes('"v'+version+'"'))throw Error("Release version mismatch");
+const assets=["./index.html","./manifest.json","./icon-192.png"];
+for(const folder of ["src","css"]){
+  for(const path of await readdir(join(dest,folder),{recursive:true})){
+    if(/\.(?:m?js|css)$/.test(path)) assets.push("./"+folder+"/"+path.replaceAll("\\","/"));
+  }
+}
+const sdk=[...html.matchAll(/src="(https:\/\/www\.gstatic\.com\/firebasejs\/[^"]+)"/g)].map(m=>m[1]);
+const sw=await readFile("sw.js","utf8");
+await writeFile(join(dest,"sw.js"),sw.replace("__RELEASE__",version).replace("/*ASSETS*/[]",JSON.stringify(assets)).replace("/*SDK*/[]",JSON.stringify(sdk)));
+console.log("Vyaj Cases Pro v"+version+" built with "+assets.length+" offline assets");

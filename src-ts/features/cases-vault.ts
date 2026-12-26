@@ -2,8 +2,9 @@
 import { db, Timestamp, getUserPaths } from "../core/firebase.js";
 import { getState } from "../core/store.js";
 import { sha256HexFast } from "../core/wasm-engine.js";
-import { listCourtCases } from "../data/cases-repo.js";
-import { writeAtomicAuditLog } from "../data/account-image.js";
+import {restoreFile} from "./case-intake.js";
+import { attachmentIds, listCourtCases } from "../data/cases-repo.js";
+import { stableJson, writeAtomicAuditLog } from "../data/account-image.js";
 import { esc, fmtDateShort, showToast, openModal, closeModal, openConfirmDialog } from "../ui/dom-utils.js";
 
 function openTitledModal(id: string, title: string, bodyHtml: string, maxWidth = "660px"): HTMLElement {
@@ -159,30 +160,48 @@ function triggerFileDownload(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-async function collectFullCasesSnapshot(uid: string, includeDocs = true) {
+function requireOwner(uid:string) {
+  if(!uid || getState().user?.uid!==uid) throw Error("Session changed");
+}
+async function verifyFiles(row:any,read:(id:string)=>Promise<string>){
+  for(const key of attachmentIds(row.courtDocs||[])) if(!await read(key))throw Error("Missing document "+key);
+  for(const file of row.caseFiles||[])await restoreFile(file,read);
+}
+type Extra = {id:string;data:any};
+const allowedMeta = /^(licenseVault|capitalLedger|lic_img_[^/]+)$/;
+export async function collectFullCasesSnapshot(uid:string, includeDocs=true) {
+  requireOwner(uid);
   const cases = await listCourtCases(uid);
   const paths = getUserPaths(uid);
-  const courtDocuments: Array<{ caseId: string; doc: any }> = [];
-  if (includeDocs) {
-    for (const c of cases) {
-      const dSnap = await paths.courtCases.doc(c.id).collection("docs").get();
-      dSnap.forEach((d: any) => courtDocuments.push({ caseId: c.id, doc: packTimestamps({ id: d.id, ...d.data() }) }));
-    }
+  const courtDocuments: Array<{caseId:string;doc:any}> = [];
+  const extra:Extra[]=[], auditHistory:Extra[]=[];
+  if(includeDocs) {
+    let next=0;
+    await Promise.all(Array.from({length:Math.min(4,cases.length)},async()=>{
+      while(next<cases.length){
+        const c=cases[next++]; requireOwner(uid);
+        const snap=await paths.courtCases.doc(c.id).collection("docs").get({source:"server"});
+        const blobs=new Map<string,string>();
+        for(const d of snap.docs){
+          const doc=packTimestamps({...d.data(),id:d.id});
+          blobs.set(d.id,doc.dataUrl); courtDocuments.push({caseId:c.id,doc});
+        }
+        await verifyFiles(c,async id=>blobs.get(id)||"");
+      }
+    }));
+    const meta=await paths.root.collection("meta").get({source:"server"});
+    for(const d of meta.docs)if(allowedMeta.test(d.id))extra.push({id:d.id,data:packTimestamps(d.data())});
+    const history=await paths.auditLogs.get({source:"server"});
+    for(const d of history.docs)auditHistory.push({id:d.id,data:packTimestamps(d.data())});
+    const after=await listCourtCases(uid);
+    const revisions=(rows:typeof cases)=>rows.map(c=>[c.id,c.caseAuditId,c.caseRevision]).sort();
+    if(stableJson(revisions(cases))!==stableJson(revisions(after)))throw Error("Cases changed during export. Retry.");
   }
-  let profile: Record<string, any> | null = null;
-  try {
-    const pSnap = await paths.root.collection("meta").doc("profile").get();
-    if (pSnap.exists) profile = packTimestamps(pSnap.data() || {});
-  } catch {}
-  return {
-    format: 5,
-    app: "vyaj-cases-app",
-    backupKind: includeDocs ? "full" : "data-only",
-    exportedAt: new Date().toISOString(),
-    profile,
-    courtCases: packTimestamps(cases),
-    courtDocuments
-  };
+  const pSnap=await paths.root.collection("meta").doc("profile").get({source:"server"});
+  requireOwner(uid);
+  return {format:6,app:"vyaj-cases-app",backupKind:includeDocs?"full":"data-only",
+    exportedAt:new Date().toISOString(),profile:pSnap.exists?packTimestamps(pSnap.data()):null,
+    courtCases:packTimestamps(cases),courtDocuments,extra,auditHistory};
 }
 
 export async function exportEncryptedCasesBackup(passkey: string, share = false, includeDocs = true): Promise<void> {
@@ -195,21 +214,24 @@ export async function exportEncryptedCasesBackup(passkey: string, share = false,
   const tag = includeDocs ? "full" : "data";
   const fileName = `vyaj-cases-vault-${tag}-${new Date().toISOString().slice(0, 10)}.json`;
   const blob = new Blob([jsonString], { type: "application/json" });
-  localStorage.setItem(`${LAST_BKP_KEY_PREFIX}${uid}`, String(Date.now()));
+  requireOwner(uid);
+  const mark=()=>{if(includeDocs && getState().user?.uid===uid)localStorage.setItem(LAST_BKP_KEY_PREFIX+uid,String(Date.now()));};
 
   if (share && typeof navigator.share === "function") {
     try {
       const f = new File([blob], fileName, { type: "application/json" });
       if (!navigator.canShare || navigator.canShare({ files: [f] })) {
         await navigator.share({ title: "Vyaj Cases Encrypted Backup", files: [f] });
+        mark();
         showToast("Encrypted Backup शेअर झाले!", "ok");
         return;
       }
-    } catch {}
+    } catch (e:any) {if(e?.name==="AbortError")return;}
   }
-
+  requireOwner(uid);
   triggerFileDownload(blob, fileName);
-  showToast(`✅ ${snapshot.courtCases.length} केसेस${includeDocs ? ` व ${snapshot.courtDocuments.length} PDFs` : " (Data-Only)"} Encrypted Backup सेव्ह झाले!`, "ok");
+  if(includeDocs && confirm("फाइल डाउनलोड पूर्ण झाल्याची खात्री आहे का?"))mark();
+  showToast(`✅ ${snapshot.courtCases.length} केसेस${includeDocs ? ` व ${snapshot.courtDocuments.length} PDFs` : " (Data-Only)"} Encrypted Backup डाउनलोड सुरू केले.`, "ok");
 }
 
 export async function exportPlainJsonBackup(): Promise<void> {
@@ -222,7 +244,7 @@ export async function exportPlainJsonBackup(): Promise<void> {
   showToast(`✅ ${snapshot.courtCases.length} केसेस Plain JSON मध्ये सेव्ह झाल्या!`, "ok");
 }
 
-async function parseBackupFile(file: File, passkey?: string): Promise<{ cases: any[]; docs: Array<{ caseId: string; doc: any }>; profile: Record<string, any> | null }> {
+export async function parseBackupFile(file: File, passkey?: string) {
   const text = await file.text();
   let parsed: any;
   try { parsed = JSON.parse(text); } catch { throw new Error("अवैध JSON फाइल आहे."); }
@@ -237,7 +259,22 @@ async function parseBackupFile(file: File, passkey?: string): Promise<{ cases: a
     : (Array.isArray(root?.cases) ? root.cases : (root?.caseData ? [root.caseData] : (Array.isArray(root) ? root : [])));
   const docs: Array<{ caseId: string; doc: any }> = Array.isArray(root?.courtDocuments) ? root.courtDocuments : [];
   const profile: Record<string, any> | null = root?.profile && typeof root.profile === "object" ? root.profile : null;
-  return { cases, docs, profile };
+  const extra:Extra[]=Array.isArray(root?.extra)?root.extra:[];
+  if(!cases.length&&!extra.length&&!profile)throw Error("Empty or invalid backup");
+  const ids=new Set<string>(), byId=new Map<string,Map<string,any>>();
+  for(const row of cases){
+    if(typeof row?.id!=="string" || !row.id.trim() || row.id.includes("/") || ids.has(row.id))throw Error("Invalid or duplicate case ID");
+    ids.add(row.id); byId.set(row.id,new Map());
+  }
+  for(const {caseId,doc} of docs){
+    const group=byId.get(caseId);
+    if(!group||!doc?.id||typeof doc.id!=="string"||doc.id.includes("/")||group.has(doc.id)||!doc.dataUrl)throw Error("Invalid backup document");
+    group.set(doc.id,doc);
+  }
+  if(root?.backupKind==="full")for(const row of cases)await verifyFiles(row,async key=>byId.get(row.id)?.get(key)?.dataUrl||"");
+  if(extra.some(x=>!allowedMeta.test(x.id)||!x.data))throw Error("Invalid metadata");
+  return { cases,docs,profile,extra,byId };
+
 }
 
 function smartMergeCaseRecords(existing: Record<string, any>, incoming: Record<string, any>): Record<string, any> {
@@ -290,8 +327,9 @@ export async function importCasesBackupFile(
 ): Promise<void> {
   const user = getState().user;
   if (!user?.uid) { showToast("आधी लॉगिन करा.", "err"); return; }
-  const { cases, docs, profile } = await parseBackupFile(file, passkey);
-  if (!cases.length) { showToast("या फाइलमध्ये एकही केस सापडली नाही.", "err"); return; }
+  const { cases, docs, profile, extra, byId } = await parseBackupFile(file, passkey);
+  requireOwner(user.uid);
+  if(!confirm(`केसेस ${cases.length} · भाग ${docs.length} · इतर नोंदी ${extra.length} · ${mode}. पुढे जायचे?`))return;
 
   if (mode === "overwrite") {
     const ok = await openConfirmDialog({
@@ -301,13 +339,12 @@ export async function importCasesBackupFile(
       danger: true
     });
     if (!ok) return;
-    try {
-      const safety = await collectFullCasesSnapshot(user.uid, false);
-      triggerFileDownload(
-        new Blob([JSON.stringify(safety)], { type: "application/json" }),
-        `vyaj-cases-pre-overwrite-${new Date().toISOString().slice(0, 10)}.json`
-      );
-    } catch {}
+    const safety = await collectFullCasesSnapshot(user.uid,true);
+    const password=passkey||prompt("सुरक्षा बॅकअपसाठी पासकी")||"";
+    const {jsonString}=await encryptCasesBackup(safety,password);
+    requireOwner(user.uid);
+    triggerFileDownload(new Blob([jsonString],{type:"application/json"}),"vyaj-pre-restore.json");
+    if(!confirm("सुरक्षा बॅकअप डाउनलोड झाला आहे का?"))return;
   }
 
   showToast(`${cases.length} केसेस (${mode.toUpperCase()}) व ${docs.length} डॉक्युमेंट्स रिस्टोअर सुरू...`, "info");
@@ -315,12 +352,15 @@ export async function importCasesBackupFile(
   const col = paths.courtCases;
   let created = 0; let updated = 0; let skipped = 0; let failed = 0;
 
+  let docImported=0;
+  const errors:string[]=[];
   for (const row of cases) {
     const id = String(row?.id || "").trim();
     if (!id || id.includes("/")) continue;
     try {
       const ref = col.doc(id);
-      const snap = await ref.get();
+      requireOwner(user.uid);
+      const snap = await ref.get({source:"server"});
       if (snap.exists && mode === "skip") { skipped++; continue; }
 
       const existing = snap.exists ? (snap.data() || {}) : null;
@@ -329,35 +369,50 @@ export async function importCasesBackupFile(
       const baseData = existing && mode === "merge" ? smartMergeCaseRecords(existing, row) : row;
       const clean = sanitizeCaseForFirestore(baseData, id, nextRev, auditId);
 
+      const group=byId.get(id)!;
+      if(existing && mode==="merge"){
+        for(const k of ["caseFiles","courtDocs"]){
+          const keys=new Set((existing[k]||[]).map((v:any)=>v.sha256||v.id||stableJson(v)));
+          clean[k]=[...(existing[k]||[]),...(row[k]||[]).filter((v:any)=>!keys.has(v.sha256||v.id||stableJson(v)))];
+        }
+      }
+      if((await paths.root.collection("meta").doc("trash_"+id).get({source:"server"})).exists)throw Error("Restore Recycle Bin first");
+      for(const [key,doc] of group){
+        requireOwner(user.uid);
+        const dref=ref.collection("docs").doc(key);
+        await db.runTransaction(async(tx:any)=>{
+          const old=await tx.get(dref);
+          if(!old.exists)tx.set(dref,doc);
+          else if(old.data().dataUrl!==doc.dataUrl)throw Error("Document conflict");
+        });
+        if((await dref.get({source:"server"})).data()?.dataUrl!==doc.dataUrl)throw Error("Document verification failed");
+        docImported++;
+      }
+      await verifyFiles(clean,async key=>(await ref.collection("docs").doc(key).get({source:"server"})).data()?.dataUrl||"");
       await db.runTransaction(async (tx: any) => {
+        const current=await tx.get(ref);
+        if(stableJson(current.data()||null)!==stableJson(existing))throw Error("Case changed");
+        if((await tx.get(paths.root.collection("meta").doc("trash_"+id))).exists)throw Error("Recycle Bin conflict");
+        requireOwner(user.uid);
         tx.set(ref, clean);
         writeAtomicAuditLog(tx, user.uid, "CASE_RESTORED", `${mode.toUpperCase()} case: ${clean.borrowerName || id}`, user.email || "", auditId);
       });
       if (existing) updated++; else created++;
-    } catch { failed++; }
+    } catch(e:any) { failed++;errors.push(id+" · "+e.message); }
   }
-
-  let docImported = 0;
-  for (const entry of docs) {
-    const cid = String(entry?.caseId || "").trim();
-    const did = String(entry?.doc?.id || "").trim();
-    if (!cid || !did || cid.includes("/") || did.includes("/")) continue;
-    try {
-      const dRef = col.doc(cid).collection("docs").doc(did);
-      if (mode === "overwrite" || !(await dRef.get()).exists) {
-        await dRef.set(entry.doc);
-        docImported++;
-      }
-    } catch {}
+  if(!failed)for(const {id,data} of [...extra,...(profile?[{id:"profile",data:profile}]:[])]){
+    try{
+      const ref=paths.root.collection("meta").doc(id);
+      await db.runTransaction(async(tx:any)=>{
+        const old=await tx.get(ref);
+        requireOwner(user.uid);
+        if(!old.exists || mode==="overwrite")tx.set(ref,data);
+        else if(mode==="merge"&&id==="profile")tx.set(ref,{...data,...old.data()});
+      });
+    }catch(e:any){errors.push(id+" · "+e.message);failed++;}
   }
-
-  if (profile) {
-    try {
-      await paths.root.collection("meta").doc("profile").set({ ...profile, restoredAt: new Date().toISOString() }, { merge: true });
-    } catch {}
-  }
-
-  showToast(`✅ रिस्टोअर पूर्ण: ${created} नवीन, ${updated} अपडेट, ${skipped} स्किप, ${failed} अयशस्वी • ${docImported} PDFs!`, (created + updated) > 0 ? "ok" : "info");
+  if(failed)throw Error(`Restore incomplete · ${failed} failed · ${errors.slice(0,3).join(", ")}`);
+  showToast(`रिस्टोअर पूर्ण · ${created} नवीन, ${updated} अपडेट, ${skipped} स्किप · ${docImported} भाग`, "ok");
   onDone?.();
 }
 
@@ -453,7 +508,7 @@ export function openBackupVaultModal(onRestored?: () => void): void {
     statusEl.textContent = "पडताळणी सुरू...";
     try {
       const { cases, docs, profile } = await parseBackupFile(file, pass || undefined);
-      statusEl.innerHTML = `<span style="color:#10b981;">✅ फाइल १००% वैध आहे! केसेस: <strong>${cases.length}</strong>, PDF डॉक्युमेंट्स: <strong>${docs.length}</strong>${profile ? ", प्रोफाईल: <strong>होय</strong>" : ""} (कोणताही डेटा बदललेला नाही).</span>`;
+      statusEl.innerHTML = `<span style="color:#10b981;">✅ बॅकअप तपासला. डेटा-ओन्ली बॅकअपमध्ये मूळ फाइल नसतात. केसेस: <strong>${cases.length}</strong>, PDF डॉक्युमेंट्स: <strong>${docs.length}</strong>${profile ? ", प्रोफाईल: <strong>होय</strong>" : ""} (कोणताही डेटा बदललेला नाही).</span>`;
     } catch (e: any) {
       statusEl.innerHTML = `<span style="color:#f87171;">❌ ${esc(e?.message || "पडताळणी अयशस्वी")}</span>`;
     }
@@ -476,6 +531,39 @@ export function openBackupVaultModal(onRestored?: () => void): void {
 }
 
 // ===== 30-Day Soft Delete Recycle Bin (Stored safely in users/{uid}/meta/trash_*) =====
+export async function restoreDeletedCase(tid:string,deletedAt:string){
+  const user=getState().user;
+  if(!user||!tid.startsWith("trash_")||tid.includes("/"))throw Error("Invalid session or archive");
+  const paths=getUserPaths(user.uid);
+  const metaCol=paths.root.collection("meta");
+  const found=(await metaCol.doc(tid).get({source:"server"})).data();
+  const cid=found?.caseData?.id;
+  if(!cid || "trash_"+cid!==tid || found.deletedAt!==deletedAt || found.purging)throw Error("Archive changed");
+  const ref = paths.courtCases.doc(cid);
+  const trash=metaCol.doc(tid);
+  if(found.docsTruncated)throw Error("Legacy backup incomplete. Recover the original files first.");
+  if((await ref.get({source:"server"})).exists)throw Error("A case already exists with this ID");
+  for(const doc of found.docs||[]){
+    const part=ref.collection("docs").doc(doc.id);
+    await db.runTransaction(async(tx:any)=>{
+      const old=await tx.get(part);
+      if(old.exists && old.data().dataUrl!==doc.data.dataUrl)throw Error("Document conflict");
+      if(!old.exists)tx.set(part,doc.data);
+    });
+  }
+  await verifyFiles(found.caseData,async key=>(await ref.collection("docs").doc(key).get({source:"server"})).data()?.dataUrl||"");
+  const auditId=crypto.randomUUID();
+  const clean=sanitizeCaseForFirestore(found.caseData,cid,1,auditId);
+  await db.runTransaction(async(tx:any)=>{
+    const archived=await tx.get(trash);
+    if(archived.data()?.deletedAt!==found.deletedAt || archived.data()?.purging || (await tx.get(ref)).exists)throw Error("Recycle Bin changed");
+    requireOwner(user.uid);
+    tx.set(ref,clean);
+    tx.delete(trash);
+    writeAtomicAuditLog(tx,user.uid,"CASE_RESTORED",cid,user.email||"",auditId);
+  });
+  return clean;
+}
 export async function openRecycleBinModal(onRestored?: () => void): Promise<void> {
   const user = getState().user;
   if (!user?.uid) { showToast("आधी लॉगिन करा.", "err"); return; }
@@ -483,6 +571,28 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
   const paths = getUserPaths(user.uid);
   const metaCol = paths.root.collection("meta");
 
+  const purge = async(tid:string)=>{
+    const trash=metaCol.doc(tid);
+    const ref=await db.runTransaction(async(tx:any)=>{
+      const snap=await tx.get(trash);
+      const id=snap.data()?.caseData?.id;
+      if(!id||tid!=="trash_"+id)throw Error("Invalid archive");
+      const target=paths.courtCases.doc(id);
+      if((await tx.get(target)).exists)throw Error("Active case exists");
+      requireOwner(user.uid);
+      tx.update(trash,{purging:true});
+      return target;
+    });
+    for(;;){
+      requireOwner(user.uid);
+      const page=await ref.collection("docs").limit(6).get({source:"server"});
+      if(page.empty)break;
+      const batch=db.batch();
+      for(const d of page.docs)batch.delete(d.ref);
+      await batch.commit();
+    }
+    await trash.delete();
+  };
   const loadTrash = async () => {
     const snap = await metaCol.where("kind", "==", "trash_case").get();
     const now = Date.now();
@@ -490,10 +600,7 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
     for (const d of snap.docs) {
       const data = d.data() || {};
       const exp = Number(data.expiresAt || (now + TRASH_TTL_MS));
-      if (exp < now) {
-        await d.ref.delete().catch(() => {});
-        continue;
-      }
+
       items.push({
         trashDocId: d.id,
         caseData: data.caseData || {},
@@ -511,7 +618,7 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
     const items = await loadTrash();
     const listHtml = items.length ? items.map((it) => {
       const c = it.caseData || {};
-      const daysLeft = Math.max(1, Math.ceil((it.expiresAt - Date.now()) / 86400000));
+      const daysLeft = Math.max(0, Math.ceil((it.expiresAt - Date.now()) / 86400000));
       return `
         <div class="card-box" style="padding:10px;margin-bottom:8px;border-left:3px solid #f59e0b;">
           <div class="row-between">
@@ -530,7 +637,7 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
     }).join("") : `<div class="muted" style="padding:20px;text-align:center;">✅ Recycle Bin रिकामा आहे! कोणतीही हटवलेली केस नाही.</div>`;
 
     openTitledModal("vcpRecycleBinModal", `🗑️ Recycle Bin (${items.length})`, `
-      <div class="muted" style="font-size:0.76rem;margin-bottom:10px;">हटवलेल्या केसेस ३० दिवस येथे सुरक्षित राहतात; त्यानंतर आपोआप कायमच्या निघून जातात.</div>
+      <div class="muted" style="font-size:0.76rem;margin-bottom:10px;">हटवलेल्या केसेस किमान ३० दिवस जतन होतात. कायमचे हटवण्यासाठी पुष्टी आवश्यक आहे.</div>
       ${items.length ? `<button type="button" id="rbEmptyBtn" class="danger sm" style="width:100%;margin-bottom:10px;">🧹 संपूर्ण Recycle Bin रिकामा करा</button>` : ""}
       <div style="max-height:56vh;overflow:auto;">${listHtml}</div>
     `);
@@ -545,21 +652,7 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
       const cid = String(found.caseData?.id || "").trim();
       if (!cid || cid.includes("/")) { showToast("अवैध केस आयडी.", "err"); return; }
       try {
-        const ref = paths.courtCases.doc(cid);
-        const snap = await ref.get();
-        const nextRev = snap.exists ? (Number(snap.data()?.caseRevision || 0) + 1) : 1;
-        const auditId = crypto.randomUUID();
-        const clean = sanitizeCaseForFirestore(found.caseData, cid, nextRev, auditId);
-        await db.runTransaction(async (tx: any) => {
-          tx.set(ref, clean);
-          tx.delete(metaCol.doc(tid));
-          writeAtomicAuditLog(tx, user.uid, "CASE_RESTORED", `Restored from Recycle Bin: ${clean.borrowerName || cid}`, user.email || "", auditId);
-        });
-        for (const docItem of found.docs) {
-          if (docItem?.id && docItem?.data) {
-            await ref.collection("docs").doc(docItem.id).set(docItem.data).catch(() => {});
-          }
-        }
+        const clean=await restoreDeletedCase(tid,found.deletedAt);
         showToast(`✅ '${clean.borrowerName || cid}' यशस्वीरित्या परत आली!`, "ok");
         onRestored?.();
         await render();
@@ -572,7 +665,7 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
       const tid = btn.getAttribute("data-rb-del") || "";
       const ok = await openConfirmDialog({ title: "कायमचे हटवायचे का?", message: "ही केस Recycle Bin मधून कायमची हटवली जाईल आणि परत आणता येणार नाही.", confirmText: "हो, कायमचे हटवा", danger: true });
       if (!ok) return;
-      await metaCol.doc(tid).delete();
+      try{await purge(tid);}catch{showToast("Delete incomplete. Retry.","err");return;}
       showToast("🗑️ केस कायमची हटवली.", "ok");
       await render();
     }));
@@ -580,7 +673,7 @@ export async function openRecycleBinModal(onRestored?: () => void): Promise<void
     root.querySelector("#rbEmptyBtn")?.addEventListener("click", async () => {
       const ok = await openConfirmDialog({ title: "Recycle Bin रिकामा करायचा का?", message: `सर्व ${items.length} केसेस कायमच्या हटवल्या जातील.`, confirmText: "हो, रिकामा करा", danger: true });
       if (!ok) return;
-      await Promise.all(items.map((it) => metaCol.doc(it.trashDocId).delete().catch(() => {})));
+      try{for(const it of items)await purge(it.trashDocId);}catch{showToast("Delete incomplete. Retry.","err");await render();return;}
       showToast("🧹 Recycle Bin रिकामा झाला.", "ok");
       await render();
     });

@@ -87,7 +87,7 @@ const _caseSearchIdx = new WeakMap<CourtCase, string>();
 function getCaseSearchHaystack(c: CourtCase): string {
 let s = _caseSearchIdx.get(c);
 if (s === undefined) {
-s = `${c.borrowerName || ""} ${c.mobile || ""} ${c.cnr || ""} ${c.caseNo || ""} ${c.legalMeta?.licenseNo || ""} ${c.courtName || ""} ${c.stage || ""} ${c.advocateName || ""}`.toLowerCase();
+s = `${c.borrowerName || ""} ${c.mobile || ""} ${c.cnr || ""} ${c.caseNo || ""} ${c.legalMeta?.licenseNo || ""} ${c.courtName || ""} ${c.stage || ""} ${c.advocateName || ""} ${c.judgeName||""} ${c.garnisheeEmployer||""} ${c.claimAmount} ${c.nextHearingDate||""} ${c.notes||""} ${Object.values(c.legalMeta||{}).join(" ")} ${(c.caseFiles||[]).map(f=>[f.fileName,...(f.pageTexts||[]),...Object.values(f.fields||{})].join(" ")).join(" ")}`.toLowerCase();
 _caseSearchIdx.set(c, s);
 }
 return s;
@@ -1357,7 +1357,7 @@ const c = byId(b.getAttribute("data-ic-sha"));
 if (!c) return;
 const sha = await computeCaseSha256(c);
 await saveCourtCase(workspaceUid, { ...c, legalMeta: { ...(c.legalMeta || {}), sha256Hash: sha, lastVerifiedAt: new Date().toISOString() }, updatedAt: new Date().toISOString() });
-showToast(`🛡️ Rust WASM SHA-256 Verified: ${sha.slice(0, 14)}...`, "ok", 4000);
+showToast(`🛡️ Web Crypto SHA-256 Verified: ${sha.slice(0, 14)}...`, "ok", 4000);
 await refreshWorkspace();
 }));
 shell.querySelectorAll("[data-ic-bkp]").forEach((b) => b.addEventListener("click", async () => {
@@ -2183,15 +2183,19 @@ maskSensitiveCaseView = false;
 casesSort = "date";
 }
 let _licSyncedUid = "";
-async function refreshWorkspace(redraw = true): Promise<void> {
-if (workspaceUid && _licSyncedUid !== workspaceUid) { _licSyncedUid = workspaceUid; void syncLicensesFromCloud(workspaceUid).then(() => renderWorkspaceDom(false)); }
+export function resetWorkspaceSession(){
+  closeCourtCasesWorkspace(); resetLicenseSession(); _licSyncedUid="";
+}
+async function refreshWorkspace(redraw = true, initial?:CourtCase[]): Promise<void> {
+if (workspaceUid && _licSyncedUid !== workspaceUid) { _licSyncedUid = workspaceUid; const session=getState().user; void syncLicensesFromCloud(workspaceUid).then(() => { if(session===getState().user && workspaceUid && document.getElementById("courtCasesWorkspace"))renderWorkspaceDom(false); }); }
 const ticket = ++refreshTicket;
 if (!workspaceUid) return;
 const owner = getState().user;
 const uid = workspaceUid;
 const current = () => ticket === refreshTicket && owner === getState().user && workspaceUid === uid && !isDemoSandboxActive();
-const cases = await listCourtCases(uid);
+const cases = initial || await listCourtCases(uid);
 if (!current()) return;
+if(!initial)window.dispatchEvent(new CustomEvent("cases-loaded",{detail:{rows:cases,user:owner}}));
 const visible = cases.filter(c => !c.duplicateOf);
 const groups = await reviewDuplicateGroups(visible, current);
 if (!groups || !current()) return;
@@ -2530,12 +2534,17 @@ bEl.disabled = false; bEl.textContent = "🔄 Sync eCourts";
 }));
 shell.querySelectorAll("[data-c-pdf]").forEach((btn) => btn.addEventListener("click", () => { const c = byId(btn.getAttribute("data-c-pdf")); if (c) printSingleCasePdf(c); }));
 }
-export async function openCourtCasesModal(): Promise<void> {
+export async function openCourtCasesModal(initial?:CourtCase[], focusId?:string): Promise<void> {
 const uid = getState().user?.uid;
 if (!uid) { showToast("कृपया आधी लॉगिन करा.", "err"); return; }
 if (isDemoSandboxActive()) { showToast("Demo मध्ये न्यायालयीन नोंदी बंद आहेत.", "info"); return; }
 workspaceUid = uid;
 selectedCaseId = null;
 activeOsTab = "cases";
-await refreshWorkspace();
+if(focusId){casesSearch=""; casesFilter="all"; expandedCaseId=focusId; expandedCaseTab="summary"; casesVisibleLimit=40;}
+await refreshWorkspace(true,initial);
+if(focusId && workspaceUid===uid){
+ const row=casesCache.find(c=>c.id===focusId);
+ if(row){casesSearch=row.cnr||row.caseNo||row.borrowerName;renderWorkspaceDom(true);}
+}
 }

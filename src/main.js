@@ -1,11 +1,12 @@
+import { clearGeminiSession } from "./core/pdf-ai-pro.js";
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
-import { listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday } from "./data/cases-repo.js";
+import { readCachedCases, listCourtCases, isCaseClosedOrWithdrawn, getEffectivePrincipal, computeCasesPortfolioTotals, diffDaysFromToday } from "./data/cases-repo.js";
 import { initSecurityWatcher, isPinEnabled, isUnlockedInSession, showPinOverlay, lockSessionNow, syncProfileFromCloud, secureSignOut } from "./features/cases-security.js";
 import { isWeeklyBackupDue } from "./features/cases-vault.js";
-import { computeCaseAlerts } from "./features/cases-suite.js";
-import { esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
+import { maybeNotifyDailyHearings, computeCaseAlerts } from "./features/cases-suite.js";
+import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 const $ = (id) => document.getElementById(id);
 const APP_VERSION = "v2.5.0";
 const THEME_KEY = "vcp_theme_v2";
@@ -59,6 +60,8 @@ function getDrawerItems() {
     const backupDue = isWeeklyBackupDue();
     return [
         { id: "cases", section: "मुख्य कामकाज", icon: "⚖️", label: "कोर्ट केसेस (Court Cases OS)", sub: "सर्व केसेस, PDFs, Smart PDF, Pro टूल्स", keywords: "cases court os pdf", action: () => void openCasesWorkspace() },
+        { id: "planner", section: "मुख्य कामकाज", icon: "📍", label: "कोर्ट भेट व केस तपासणी", sub: "कोर्टनुसार यादी, बाकी कामे, कोर्ट जमा", keywords: "planner visit health recovery", action: async () => { const owner = getState().user; const m = await import("./features/court-planner.js"); if (owner === getState().user)
+                m.openPlanner(cachedCases); } },
         { id: "cause", section: "मुख्य कामकाज", icon: "📋", label: "Today Board & Daily Cause List", sub: "कोर्ट / वकिलांनुसार सुनावणी यादी + A4 Print", keywords: "cause list today board tomorrow hearing", action: async () => (await import("./features/cases-suite.js")).openCauseListProModal(cachedCases) },
         { id: "calendar", section: "मुख्य कामकाज", icon: "📅", label: "मासिक सुनावणी कॅलेंडर (Calendar)", sub: "महिन्यातील सर्व तारखा व सुनावणी संख्या पहा", keywords: "calendar month grid hearing date schedule", action: async () => (await import("./features/cases-suite.js")).openHearingCalendarModal(cachedCases, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
         { id: "bulkadj", section: "मुख्य कामकाज", icon: "⚡", label: "एकत्र तारीख बदला (Bulk Update)", sub: "एका दिवसाच्या अनेक केसेसना नवीन तारीख द्या", keywords: "bulk adjourn update date stage multiple", action: async () => (await import("./features/cases-suite.js")).openBulkAdjournModal(cachedCases, undefined, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
@@ -241,7 +244,7 @@ function renderHomeDashboard() {
             : d !== null && d > 0 && d <= 7 ? `<span class="badge paid">📅 ${d} दि.</span>`
                 : c.nextHearingDate ? `<span class="badge">${esc(fmtDateShort(c.nextHearingDate))}</span>`
                     : `<span class="badge">तारीख प्रलंबित</span>`;
-        return `<button type="button" data-open-cases-card="1" class="card-box" style="width:100%;text-align:left;padding:10px 12px;margin-bottom:8px;cursor:pointer;display:block;color:inherit;">
+        return `<button type="button" data-open-cases-card="${esc(c.id)}" class="card-box" style="width:100%;text-align:left;padding:10px 12px;margin-bottom:8px;cursor:pointer;display:block;color:inherit;">
       <div class="row-between" style="gap:8px;"><strong style="font-size:0.9rem;">${esc(c.borrowerName)}</strong>${dateBadge}</div>
       <div class="row-between muted" style="font-size:0.76rem;margin-top:4px;"><span>${esc(c.caseNo || c.cnr || "-")} • ${esc(c.stage || "-")}</span><strong style="color:#60a5fa;">${esc(money(getEffectivePrincipal(c)))}</strong></div>
     </button>`;
@@ -284,7 +287,7 @@ function renderHomeDashboard() {
   `;
     $("homeOpenCasesBtn")?.addEventListener("click", () => { void openCasesWorkspace(); });
     $("homeAllCasesLink")?.addEventListener("click", () => { void openCasesWorkspace(); });
-    root.querySelectorAll("[data-open-cases-card]").forEach((el) => el.addEventListener("click", () => { void openCasesWorkspace(); }));
+    root.querySelectorAll("[data-open-cases-card]").forEach((el) => el.addEventListener("click", async () => { const mod = await import("./features/cases.js"); await mod.openCourtCasesModal(undefined, el.getAttribute("data-open-cases-card") || ""); }));
     $("qaCauseList")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCauseListProModal(cachedCases); });
     $("qaDirectory")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openAdvocateDirectoryModal(cachedCases); });
     $("qaTimeline")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCaseTimelineModal(cachedCases); });
@@ -292,12 +295,16 @@ function renderHomeDashboard() {
     $("qaVault")?.addEventListener("click", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); });
     $("qaLegalRef")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); mod.openLegalReadyReckonerModal(); });
 }
-async function refreshHomeData() {
+async function refreshHomeData(initial) {
     const uid = getState().user?.uid;
     if (!uid)
         return;
     try {
-        cachedCases = await listCourtCases(uid);
+        const session = getState().user;
+        const rows = initial || await listCourtCases(uid);
+        if (session !== getState().user)
+            return;
+        cachedCases = rows.filter(c => !c.duplicateOf && !c.userClosed);
     }
     catch (e) {
         showToast(e?.message || "केसेस लोड करताना त्रुटी.", "err");
@@ -444,10 +451,33 @@ async function boot() {
     initSecurityWatcher();
     await Promise.race([initOfflinePersistence(), new Promise((r) => setTimeout(r, 2000))]);
     wireEvents();
+    window.addEventListener("cases-loaded", (event) => {
+        const { rows, user } = event.detail;
+        if (user === getState().user)
+            void refreshHomeData(rows);
+    });
+    setInterval(() => { if (getState().user && cachedCases.length)
+        void maybeNotifyDailyHearings(cachedCases); }, 60000);
     if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("./sw.js").catch(() => { });
     }
+    let authVersion = 0;
     auth.onAuthStateChanged(async (u) => {
+        const version = ++authVersion;
+        clearGeminiSession();
+        cachedCases = [];
+        if (getState().user) {
+            const old = await import("./features/cases.js");
+            if (version !== authVersion)
+                return;
+            old.resetWorkspaceSession();
+            document.querySelectorAll("dialog").forEach(d => { d.close(); d.remove(); });
+            closeAllModals();
+            document.querySelectorAll(".modal-backdrop").forEach(m => m.remove());
+            closeSideDrawer();
+            $("appShell")?.classList.add("hidden");
+            $("homeDashboardRoot")?.replaceChildren();
+        }
         $("splashScreen")?.classList.add("hidden");
         if (!u) {
             cachedCases = [];
@@ -457,15 +487,34 @@ async function boot() {
             return;
         }
         setState({ user: { uid: u.uid, email: u.email, displayName: u.displayName } });
+        const session = getState().user;
         const prof = await syncProfileFromCloud();
+        if (session !== getState().user)
+            return;
         const titleEl = $("brandTitleText");
         if (titleEl)
             titleEl.textContent = prof.bizName || "Vyaj Cases Pro";
         $("authScreen")?.classList.add("hidden");
         $("appShell")?.classList.remove("hidden");
         const launch = async () => {
-            await openCasesWorkspace();
-            await refreshHomeData();
+            if (session !== getState().user)
+                return;
+            try {
+                const rows = navigator.onLine ? await listCourtCases(u.uid) : await readCachedCases(u.uid);
+                if (!navigator.onLine)
+                    showToast("ऑफलाइन प्रत अपूर्ण असू शकते. बदल सेव्ह करण्यासाठी इंटरनेट आवश्यक.", "info", 10000);
+                if (session !== getState().user)
+                    return;
+                await refreshHomeData(rows);
+                const mod = await import("./features/cases.js");
+                if (session !== getState().user)
+                    return;
+                await mod.openCourtCasesModal(rows);
+            }
+            catch {
+                showToast("केसेस लोड झाल्या नाहीत. नेटवर्क तपासून पुन्हा उघडा.", "err");
+                return;
+            }
             await handleLaunchShortcutOrShare();
         };
         if (isPinEnabled() && !isUnlockedInSession()) {

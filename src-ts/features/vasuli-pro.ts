@@ -1,6 +1,7 @@
 // Vasuli Pro v2.3.0: Case Close/Re-Open, Monthly Salary Attachment Ledger (Court Deposited vs Withdrawn),
 // Full & Final Settlement, Court Withdrawal Ready List, PDF Receipts, CPC Sec 60(1)(i) Calculator,
 // Monthly & Employer Recovery Report, and WhatsApp Statement
+import {toPaise,paiseToRupees} from "../core/ledger-v16.js";
 import type { CourtCase, SalaryReceiptEntry, FullSettlementRecord } from "../data/cases-repo.js";
 
 function esc(v: unknown): string {
@@ -56,21 +57,23 @@ export interface CaseVasuliStats {
 
 export function computeCaseVasuliStats(c: CourtCase): CaseVasuliStats {
   const receipts = Array.isArray(c.salaryReceipts) ? c.salaryReceipts : [];
-  let salaryWithdrawn = 0;
-  let courtPendingTotal = 0;
+  let paid = 0n, pending = 0n;
   for (const r of receipts) {
-    const amt = Math.max(0, Number(r.amount) || 0);
-    if (r.status === "withdrawn") salaryWithdrawn += amt;
-    else courtPendingTotal += amt;
+    const amt = toPaise(r.amount);
+    if (amt <= 0n) continue;
+    if (r.status === "withdrawn") paid += amt;
+    else pending += amt;
   }
-  const settlementTotal = Math.max(0, Number(c.fullSettlement?.amount || 0) || 0);
-  const legacyRec = receipts.length === 0 && settlementTotal === 0
-    ? Math.max(0, Number(c.recoveredTotal || c.courtWithdrawnTotal || 0) || 0)
-    : 0;
-  const withdrawnTotal = salaryWithdrawn + settlementTotal + legacyRec;
-  const totalDeposited = withdrawnTotal + courtPendingTotal;
-  const claimBase = Math.max(0, Number(c.decreePrincipal || c.claimAmount || 0) || 0);
-  const balanceRemaining = Math.max(0, claimBase - totalDeposited);
+  const settled = toPaise(c.fullSettlement?.amount || 0);
+  const settlementTotal = paiseToRupees(settled);
+  const recorded=toPaise(c.recoveredTotal || c.courtWithdrawnTotal || 0);
+  if(recorded>paid+settled)paid=recorded-settled;
+  const withdrawnTotal = paiseToRupees(paid + settled);
+  const courtPendingTotal = paiseToRupees(pending);
+  const totalDeposited = paiseToRupees(paid + settled + pending);
+  const principal = toPaise(c.decreePrincipal || c.claimAmount || 0);
+  const claimBase = paiseToRupees(principal);
+  const balanceRemaining = Math.max(0,paiseToRupees(principal-paid-settled-pending));
   const withdrawnPct = claimBase > 0 ? Math.min(100, Math.round((withdrawnTotal / claimBase) * 100)) : 0;
   const pendingPct = claimBase > 0 ? Math.min(100 - withdrawnPct, Math.round((courtPendingTotal / claimBase) * 100)) : 0;
 
@@ -104,27 +107,31 @@ export function computePortfolioVasuliTotals(cases: CourtCase[]): {
   courtPendingTotal: number;
   pendingCasesCount: number;
 } {
-  let withdrawnTotal = 0;
-  let courtPendingTotal = 0;
+  let withdrawnTotal = 0n;
+  let courtPendingTotal = 0n;
   let pendingCasesCount = 0;
   for (const c of cases) {
+    if (c.duplicateOf) continue;
     const st = computeCaseVasuliStats(c);
-    withdrawnTotal += st.withdrawnTotal;
-    courtPendingTotal += st.courtPendingTotal;
+    withdrawnTotal += toPaise(st.withdrawnTotal);
+    courtPendingTotal += toPaise(st.courtPendingTotal);
     if (st.courtPendingTotal > 0) pendingCasesCount += 1;
   }
-  return { withdrawnTotal, courtPendingTotal, pendingCasesCount };
+  return { withdrawnTotal:paiseToRupees(withdrawnTotal), courtPendingTotal:paiseToRupees(courtPendingTotal), pendingCasesCount };
 }
 
-export function syncCaseVasuliTotals(c: CourtCase): CourtCase {
-  const st = computeCaseVasuliStats(c);
+export function syncCaseVasuliTotals(c: CourtCase, previous: CourtCase): CourtCase {
+  const previousPaid=toPaise(computeCaseVasuliStats(previous).withdrawnTotal);
+  const tracked=(row:CourtCase)=>toPaise(computeCaseVasuliStats({...row,recoveredTotal:0,courtWithdrawnTotal:0}).withdrawnTotal);
+  const outside=previousPaid-tracked(previous);
+  const recoveredTotal=paiseToRupees(outside+tracked(c));
+  const st = computeCaseVasuliStats({...c,recoveredTotal,courtWithdrawnTotal:recoveredTotal});
   return {
     ...c,
-    courtDepositedTotal: st.totalDeposited,
-    courtWithdrawnTotal: st.withdrawnTotal,
+    courtDepositedTotal: paiseToRupees((c.salaryReceipts||[]).reduce((sum,r)=>sum+toPaise(r.amount),0n)),
+    courtWithdrawnTotal: paiseToRupees((c.salaryReceipts||[]).reduce((sum,r)=>sum+(r.status==="withdrawn"?toPaise(r.amount):0n),0n)),
     recoveredTotal: st.withdrawnTotal,
-    settlementAmount: st.settlementTotal || c.settlementAmount,
-    settlementMode: c.fullSettlement?.mode || c.settlementMode
+    ...(c.fullSettlement ? {settlementAmount:st.settlementTotal,settlementMode:c.fullSettlement.mode} : {})
   };
 }
 
@@ -474,7 +481,7 @@ export function openVasuliHubModal(
     const nextReceipts: SalaryReceiptEntry[] = (c.salaryReceipts || []).map((r) =>
       r.status === "court_deposited" ? { ...r, status: "withdrawn", withdrawnAt: today } : r
     );
-    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: nextReceipts });
+    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: nextReceipts },c);
     (b as HTMLButtonElement).disabled = true;
     await saveCase(updated);
     dlg.close();
@@ -544,7 +551,7 @@ export function wireVasuliTabEvents(
       ...c,
       monthlySalaryAmount: amount,
       salaryReceipts: [...(c.salaryReceipts || []), entry]
-    });
+    },c);
     await safeSave(btn, updated, `✅ ${formatMonthLabel(month)} — ${inr(amount)} नोंद सेव्ह!`);
   }));
 
@@ -561,7 +568,7 @@ export function wireVasuliTabEvents(
       status: "court_deposited",
       depositedAt: todayIso()
     };
-    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: [...(c.salaryReceipts || []), entry] });
+    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: [...(c.salaryReceipts || []), entry] },c);
     await safeSave(btn, updated, `⚡ ${formatMonthLabel(month)} (${inr(amount)}) कोर्टात जमा नोंदली!`);
   }));
 
@@ -574,7 +581,7 @@ export function wireVasuliTabEvents(
       const toWithdrawn = r.status !== "withdrawn";
       return { ...r, status: toWithdrawn ? "withdrawn" : "court_deposited", withdrawnAt: toWithdrawn ? todayIso() : "" };
     });
-    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: nextReceipts });
+    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: nextReceipts },c);
     await safeSave(btn, updated, "✅ वसुली स्थिती अपडेट झाली!");
   }));
 
@@ -583,7 +590,7 @@ export function wireVasuliTabEvents(
     const rid = btn.getAttribute("data-vas-rid");
     if (!c || !rid) return;
     if (!window.confirm("ही महिन्याची नोंद हटवायची का?")) return;
-    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: (c.salaryReceipts || []).filter((r) => r.id !== rid) });
+    const updated = syncCaseVasuliTotals({ ...c, salaryReceipts: (c.salaryReceipts || []).filter((r) => r.id !== rid) },c);
     await safeSave(btn, updated, "🗑️ नोंद हटवली.");
   }));
 
@@ -606,7 +613,7 @@ export function wireVasuliTabEvents(
       userClosed: shouldClose ? true : c.userClosed,
       userClosedAt: shouldClose ? date : c.userClosedAt,
       userCloseReason: shouldClose ? `Full Settlement (${inr(amount)})` : c.userCloseReason
-    });
+    },c);
     await safeSave(btn, updated, shouldClose ? `🤝 तडजोड (${inr(amount)}) सेव्ह करून केस बंद केली!` : `🤝 तडजोड (${inr(amount)}) सेव्ह झाली!`);
   }));
 

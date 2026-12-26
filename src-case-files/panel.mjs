@@ -116,11 +116,53 @@ root.oncancel=e=>{if(saving)e.preventDefault()};
 root.onclose=()=>root.remove();
 button(root,'Close',()=>{if(!saving)root.close()});
 el('h3',selected?.borrowerName||'📥 Smart PDF Auto-Import',root);
-el('p','PDF किंवा कोणताही फोटो (JPG, PNG, WebP, HEIC) निवडा. सर्व तपशील व कागदपत्रे आपोआप भरली जातील.',root);
+el('p','PDF किंवा कोणताही फोटो (JPG, PNG, WebP, HEIC) निवडा. तपशील तपासून केसला लागू करा. अनेक फाइलचे तपशील फक्त मसुद्यात राहतील.',root);
 for(const r of selected?.caseFiles||[]){
 const details=el('details','',root);
 const revCnt=(r.tags||[]).filter(t=>t==="Review").length;
 el('summary',r.fileName+' · '+r.tags.length+' pages'+(revCnt?' · ⚠️ '+revCnt+' अस्पष्ट':''),details);
+const find=el("input","",details);
+find.type="search";find.placeholder="संपूर्ण PDF मध्ये शोधा";
+const hits=el("div","",details);
+let fullPages;
+button(details,"सर्व पानांमध्ये शोधा",async()=>{
+ check();
+ const q=find.value.trim().toLocaleLowerCase();
+ if(!q)return;
+ hits.textContent="वाचत आहे…";
+ if(!fullPages){
+   const blob=await restoreFile(r,id=>api.read(selected.id,id));
+   check();
+   if(blob.type==="application/pdf"){
+     const {readPages}=await import("./reader.mjs");
+     const misses=new Set();
+     const pages=await readPages(blob,(n,t)=>{check();hits.textContent=n+" / "+t},async()=>(await api.ocr()).createWorker("mar+eng"),controller.signal,n=>misses.add(n));
+     fullPages={pages,missing:[...misses]};
+   }else fullPages={pages:r.pageTexts||[],missing:[]};
+ }
+ check();
+ hits.replaceChildren();
+ let count=0;
+ fullPages.pages.forEach((text,i)=>{
+   const at=text.toLocaleLowerCase().indexOf(q);
+   if(at<0)return;
+   count++;
+   el("p","पान "+(i+1)+" · "+text.slice(Math.max(0,at-50),at+q.length+70),hits);
+ });
+ el("p",count+" पानांवर मजकूर सापडला"+(fullPages.missing.length?" · OCR तपासा "+fullPages.missing.join(", "):""),hits);
+});
+const notePage=el("input","",details);
+notePage.type="number";notePage.min="1";notePage.max=String(r.tags.length);notePage.value="1";notePage.setAttribute("aria-label","टीप पान क्रमांक");
+const note=el("textarea","",details);note.maxLength=500;note.placeholder="पानाची टीप";
+const showNote=()=>{note.value=r.pageNotes?.[notePage.value]||"";};
+notePage.oninput=showNote;showNote();
+button(details,"टीप सेव्ह करा",async()=>{
+ check();
+ if(!notePage.value||!notePage.checkValidity())throw Error("Check page");
+ const pageNotes={...r.pageNotes,[notePage.value]:note.value.trim()};
+ const caseFiles=selected.caseFiles.map(x=>x.sha256===r.sha256?{...x,pageNotes}:x);
+ await api.save({...selected,caseFiles});check();root.close();await api.refresh(selected.id);
+});
 button(details,'🔬 अस्पष्ट पाने Deep Re-Scan करा (Auto-Fix)',async()=>{
 check();status.textContent='📥 सेव्ह केलेली फाईल लोड होत आहे…';
 const blob=await restoreFile(r,id=>api.read(selected.id,id));
@@ -164,12 +206,14 @@ batchSt.style.cssText='font-size:0.75rem;margin-bottom:8px;opacity:0.85;';
 const batchBtn=button(box,'⚡ सर्व जुन्या PDF ऑटो Deep Re-Scan व सेव्ह करा ('+unclearJobs.length+')',async()=>{
 check();
 batchBtn.disabled=input.disabled=busy=true;
+const revisions=new Map();
 let fixedFiles=0,fixedPages=0,failed=0;
 try{
 const {readPages,preprocessForOcr,bounded:limit}=await import('./reader.mjs');
 for(let idx=0;idx<unclearJobs.length;idx++){
 if(!root.open)break;
-const {c,r,rev}=unclearJobs[idx];
+const {r,rev}=unclearJobs[idx];
+const c=revisions.get(unclearJobs[idx].c.id)||unclearJobs[idx].c;
 batchSt.textContent='🔄 ('+(idx+1)+'/'+unclearJobs.length+') '+c.borrowerName+' — सेव्ह PDF लोड होत आहे…';
 try{
 const blob=await restoreFile(r,id=>api.read(c.id,id));
@@ -202,9 +246,10 @@ titles:analysed.titles,fileName:r.fileName,tags:[...analysed.tags],inferred:anal
 fields:analysed.fields,events:analysed.events,originalFields:analysed.fields,source:analysed.source,
 pageTexts:analysed.pageTexts,verified:false,pageSubDocIds:r.pageSubDocIds||[],uploadedAt:r.uploadedAt||new Date().toISOString()
 };
-const updated=refillFromExistingFile(c,analysed.fields,rec,true,borrowers,false);
+if(r.verified)continue;
+const updated=refillFromExistingFile(c,analysed.fields,rec,false,borrowers,false);
 check();
-await api.save(updated);
+revisions.set(c.id,await api.save(updated));
 fixedFiles++;
 if(rev>newRev)fixedPages+=(rev-newRev);
 }catch{failed++;}
@@ -222,7 +267,7 @@ const aiTopTxt=el('span','',aiTopBar);
 const refreshAiBar=async()=>{
 const pm=await import('../core/pdf-ai-pro.js').catch(()=>null);
 const hasKey=Boolean(pm?.getSavedGeminiKey?.());
-aiTopTxt.textContent=hasKey?'⚡ Turbo AI Vision चालू (2–3 सेकंदात अचूक मराठी/इंग्रजी स्कॅन)':'💡 2–3 सेकंदात अचूक फोटो स्कॅनसाठी मोफत Gemini AI Key जोडा';
+aiTopTxt.textContent=hasKey?'⚡ Turbo AI Vision चालू (पाठवण्यापूर्वी पुष्टी आवश्यक)':'💡 2–3 सेकंदात अचूक फोटो स्कॅनसाठी मोफत Gemini AI Key जोडा';
 aiTopBar.style.background=hasKey?'rgba(22,163,74,0.12)':'rgba(37,99,235,0.10)';
 aiTopBar.style.borderColor=hasKey?'rgba(22,163,74,0.38)':'rgba(37,99,235,0.32)';
 };
@@ -256,7 +301,7 @@ if(api.removeFile)button(result,"🗑️ ही चुकीची PDF हटव
 return;
 }
 const {readPages}=await import('./reader.mjs');
-let missed=false;
+const missingPages=new Set();let missed=false;
 const layouts=[];
 let pages;
 let autoAiRes=null,diagErr="";
@@ -264,9 +309,9 @@ const proModEarly=await import('../core/pdf-ai-pro.js').catch(()=>null);
 const hasAiKey=Boolean(proModEarly?.getSavedGeminiKey?.());
 if(kind!=="application/pdf"){
 if(hasAiKey){
-status.textContent="⚡ Turbo AI Vision फोटो वाचत आहे (2–3 सेकंद)…";
+status.textContent="⚡ Turbo AI Vision फोटो वाचत आहे…";
 try{
-autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,["Review"],{silent:true});
+autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,["Review"],{silent:true,signal:controller.signal});
 pages=[autoAiRes.extractedText||autoAiRes.summaryNote||""];
 }catch(e){autoAiRes=null;diagErr="AI: "+(e?.message||"अयशस्वी");}
 }
@@ -300,13 +345,13 @@ canvas.width=1;canvas.height=1;
 }else pages=await readPages(file,(n,total,phase="PDF")=>{check();status.textContent=phase+" · "+n+" / "+total},api.ocr?async()=>{
 const tess=await api.ocr();
 check();return tess.createWorker("mar+eng");
-}:undefined,controller.signal,()=>{missed=true},layouts);
+}:undefined,controller.signal,n=>{missed=true;missingPages.add(n)},layouts);
 if(!root.open)return;
 check();
 const data=analyse(pages,layouts);
 if(kind==="application/pdf"&&hasAiKey&&(data.tags.includes("Review")||Object.keys(data.fields).length<2)){
 status.textContent="⚡ Turbo AI Vision अस्पष्ट पाने वाचत आहे…";
-try{autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,data.tags,{silent:true});}catch{}
+try{autoAiRes=await proModEarly.runAiVisionDeepRead(file,kind,data.tags,{silent:true,signal:controller.signal});}catch{}
 }
 if(autoAiRes){
 for(const [k,v] of Object.entries(autoAiRes.fields||{})){
@@ -323,7 +368,7 @@ if(locked&&(!compatible(locked,data.fields)||(!refillTarget&&match.exact&&match.
 const suggestion=locked||(match.exact?match.candidates[0]:data.tags.includes("Execution")?null:match.suggested);
 status.textContent=refillTarget?'पुन्हा स्कॅन पूर्ण · रिकामे तपशील भरा':match.exact?'CNR जुळला':selected?'निवडलेली केस':suggestion?'जुळणारी केस सुचवली · तपासून सेव्ह करा':'तपशील तयार आहेत · सेव्ह करा';
 if(data.inferred.length)el("p","लेआउट अंदाज · प. "+data.inferred.join(", "),result);
-if(missed)el("p","काही पानांचे OCR अपूर्ण आहे. सेव्ह करण्यापूर्वी तपासा.",result);
+if(missed)el("p","OCR अपूर्ण. पाने तपासा · "+([...missingPages].join(", ")||"1"),result);
 if(!pages.some(t=>/[\p{L}]{2}/u.test(t)))el("p","मजकूर सापडला नाही. मूळ फाईल सेव्ह होईल.",result);
 const target=el('select','',result);
 option(target,'केस निवडा','');
@@ -476,10 +521,10 @@ const pending=tags.filter(t=>t==="Review").length;
 summary.textContent=(tags.length-pending)+" / "+tags.length+" पाने ओळखली"+(pending?" · "+pending+" अस्पष्ट पाने मूळ फाईलसह जतन":"");
 }
 const label=el("label","",result);
-const apply=el("input","",label);apply.type="checkbox";apply.checked=true;
+const apply=el("input","",label);apply.type="checkbox";apply.checked=false;
 label.append(" PDF मधील सर्व तपशील, तारखा व हिशोब ऑटो-फिल करा");
 const owLbl=el("label","",result);owLbl.style.display="block";
-const overwrite=el("input","",owLbl);overwrite.type="checkbox";overwrite.checked=true;
+const overwrite=el("input","",owLbl);overwrite.type="checkbox";overwrite.checked=false;
 owLbl.append(" जुनी चुकीची माहिती PDF मधील अचूक माहितीने बदला (Overwrite)");
 const save=button(result,refillTarget?'✅ रिकामे तपशील अपडेट करा':'✅ सेव्ह व फाईल करा',async()=>{
 check();
@@ -495,11 +540,16 @@ const c=refillTarget||(target.value==='+'?api.create(fields.borrowerName,type.va
 if(!c||(!apply.checked&&!c.cnr&&fields.cnr))throw Error('Confirm CNR before creating a case');
 if(!refillTarget&&c.borrowerName&&fields.borrowerName&&fields.borrowerName.toLowerCase()!==c.borrowerName.toLowerCase()&&!confirm("वेगळी नावे: "+c.borrowerName+" / "+fields.borrowerName+". खात्री आहे का?"))return;
 if(!refillTarget&&target.value==="+"&&match.candidates.length&&!confirm("समान नावाची केस आधीच आहे. वेगळी नवीन केस बनवायची का?"))return;
+if(overwrite.checked&&!apply.checked)throw Error("Confirm fields first");
+if(apply.checked){
+ const diff=Object.entries(fields).map(([k,v])=>k+" · "+(c[k]??"—")+" → "+v).join("\n");
+ if(!confirm("तपशील तपासा. निर्णय तारखेमुळे केस बंद होऊ शकते. चलनामुळे खर्च नोंदवला जाऊ शकतो.\n"+diff+"\nबदल लागू करायचे?"))return;
+}
 const staged=[],record={sha256,mime:kind,roles:data.roles.map((role,i)=>tags[i]===data.tags[i]?role:"Review"),
 starts:data.starts,titles:Object.fromEntries(Object.entries(data.titles).filter(([n])=>tags[n-1]==="Review")),
 fileName:file.name.slice(0,180),tags:[...tags],inferred:data.inferred.filter(n=>tags[n-1]===data.tags[n-1]),
 fields,events:data.events.map(e=>({...e,kind:tags[e.page-1]})),originalFields:data.fields,source:data.source,
-pageTexts:data.pageTexts,verified:false,pageSubDocIds:staged,uploadedAt:new Date().toISOString()};
+pageTexts:data.pageTexts,verified:apply.checked,pageSubDocIds:staged,uploadedAt:new Date().toISOString()};
 const next=refillTarget
 ?refillFromExistingFile(c,fields,record,apply.checked,borrowers,overwrite.checked)
 :reviewedCase(c,fields,record,apply.checked,borrowers,overwrite.checked);
@@ -522,8 +572,7 @@ updateReview();
 }
 async function processBatchPhotos(fileList){
 if(!selected){
-status.textContent='ℹ️ एकाच वेळी अनेक फोटो अपलोड करण्यासाठी आधी ती केस उघडा; पहिला फोटो स्कॅन होत आहे…';
-await processFile(fileList[0],null);
+status.textContent="अनेक फाइलसाठी प्रथम एक केस उघडा. कोणतीही फाइल सेव्ह केली नाही.";
 return;
 }
 result.replaceChildren();
@@ -535,6 +584,7 @@ const useAi=Boolean(proModB?.getSavedGeminiKey?.());
 const {bounded:limit,preprocessForOcr}=await import('./reader.mjs');
 for(let i=0;i<fileList.length;i++){
 if(!root.open)break;
+const staged=[];
 try{
 check();
 status.textContent='📸 ('+(i+1)+'/'+fileList.length+') फोटो तयार होत आहे…';
@@ -545,7 +595,12 @@ if(curCase.caseFiles?.some(r=>r.sha256===sha)){continue;}
 let pages=[''],aiR=null;
 if(k!=='application/pdf'&&useAi){
 status.textContent='⚡ ('+(i+1)+'/'+fileList.length+') Turbo AI Vision स्कॅन…';
-try{aiR=await proModB.runAiVisionDeepRead(f,k,['Review'],{silent:true});pages=[aiR.extractedText||aiR.summaryNote||''];}catch{aiR=null;}
+try{aiR=await proModB.runAiVisionDeepRead(f,k,['Review'],{silent:true,signal:controller.signal});pages=[aiR.extractedText||aiR.summaryNote||''];}catch{aiR=null;}
+}
+const layouts=[];
+if(k==='application/pdf'){
+ const {readPages}=await import('./reader.mjs');
+ pages=await readPages(f,(p,t)=>{check();status.textContent=f.name+' · '+p+'/'+t},async()=> (await api.ocr()).createWorker('mar+eng'),controller.signal,undefined,layouts);
 }
 if(!aiR&&k!=='application/pdf'){
 status.textContent='⚡ ('+(i+1)+'/'+fileList.length+') फास्ट OCR…';
@@ -561,24 +616,29 @@ pages=[String(d?.text||'').slice(0,80000)];
 cv.width=1;cv.height=1;enh.width=1;enh.height=1;
 }finally{bmp.close();}
 }
-const analysed=analyse(pages,[]);
+const analysed=analyse(pages,layouts);
 if(aiR){
 for(const [fk,fv] of Object.entries(aiR.fields||{})){if(fv){analysed.fields[fk]=fv;analysed.source[fk]='AI';}}
 if(aiR.docSlot&&slots.includes(aiR.docSlot))analysed.tags[0]=aiR.docSlot;
 }
-fieldsAdded+=Object.keys(analysed.fields).length;
-const staged=[];
+if(!compatible(curCase,analysed.fields))throw Error("CNR conflict");
 const rec={sha256:sha,mime:k,roles:analysed.roles,starts:analysed.starts,titles:analysed.titles,
 fileName:f.name.slice(0,180),tags:[...analysed.tags],inferred:analysed.inferred,fields:analysed.fields,
 events:analysed.events,originalFields:analysed.fields,source:analysed.source,pageTexts:analysed.pageTexts,
 verified:false,pageSubDocIds:staged,uploadedAt:new Date().toISOString()};
 await storeFile(f,(id,url)=>{check();return api.write(curCase.id,id,url)},staged);
-curCase=reviewedCase(curCase,analysed.fields,rec,true,borrowers,false);
-await api.save(curCase);
+const next=reviewedCase(curCase,analysed.fields,rec,false,borrowers,false);
+check();
+curCase=await api.save(next);
+fieldsAdded+=Object.keys(analysed.fields).length;
 savedCnt++;
-}catch{failedCnt++;}
+}catch(e){
+failedCnt++;
+el("p",fileList[i].name+" · "+(e?.message||"Upload failed"),result);
+for(let j=0;j<staged.length;j+=6)await api.discard(curCase.id,staged.slice(j,j+6)).catch(()=>el("p","Cleanup pending",result));
 }
-status.textContent='✅ बॅच पूर्ण! '+savedCnt+' फोटो सेव्ह झाले ('+fieldsAdded+' तपशील काढले'+(failedCnt?', '+failedCnt+' अयशस्वी':'')+').';
+}
+status.textContent='✅ बॅच पूर्ण! '+savedCnt+' फाइल सेव्ह झाल्या. तपशील लागू करण्यासाठी तपासा ('+fieldsAdded+' तपशील काढले'+(failedCnt?', '+failedCnt+' अयशस्वी':'')+').';
 if(savedCnt>0&&api.refresh)await api.refresh(curCase.id,false);
 }finally{input.disabled=busy=saving=false;}
 }

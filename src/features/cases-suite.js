@@ -26,16 +26,24 @@ function addYearsIso(baseIso, years) {
     return dt.toISOString().slice(0, 10);
 }
 const NOTIF_LAST_KEY = "vcp_daily_notif_iso_";
-export function maybeNotifyDailyHearings(cases) {
+export async function maybeNotifyDailyHearings(cases) {
     try {
         if (typeof Notification === "undefined" || Notification.permission !== "granted")
             return;
         const uid = getState().user?.uid || "anon";
-        const todayIso = getIstTodayIso(0);
+        const hour = new Date(Date.now() + 19800000).getUTCHours();
+        if (hour < 7)
+            return;
+        const slot = hour >= 20 ? 20 : hour >= 14 ? 14 : hour >= 9 ? 9 : 7;
+        const todayIso = getIstTodayIso(0) + "-" + slot;
         if (localStorage.getItem(`${NOTIF_LAST_KEY}${uid}`) === todayIso)
             return;
         const todayList = cases.filter((c) => !isCaseClosedOrWithdrawn(c) && diffDaysFromToday(c.nextHearingDate || "") === 0);
         const tomList = cases.filter((c) => !isCaseClosedOrWithdrawn(c) && diffDaysFromToday(c.nextHearingDate || "") === 1);
+        if (slot === 7)
+            tomList.length = 0;
+        else
+            todayList.length = 0;
         if (!todayList.length && !tomList.length)
             return;
         const parts = [];
@@ -43,10 +51,18 @@ export function maybeNotifyDailyHearings(cases) {
             parts.push(`आज ${todayList.length} सुनावण्या`);
         if (tomList.length)
             parts.push(`उद्या ${tomList.length} सुनावण्या`);
-        new Notification("⚖️ Vyaj Cases Pro — सुनावणी अलर्ट", {
+        const options = {
             body: `${parts.join(" • ")}. तपशीलासाठी अ‍ॅप उघडा.`,
-            icon: "./icon-192.png?v=2.0.3"
-        });
+            icon: "./icon-192.png", tag: "hearings-" + todayIso
+        };
+        const title = "⚖️ Vyaj Cases Pro — सुनावणी अलर्ट";
+        const reg = await navigator.serviceWorker?.getRegistration();
+        if (getState().user?.uid !== uid)
+            return;
+        if (reg?.active)
+            await reg.showNotification(title, options);
+        else
+            new Notification(title, options);
         localStorage.setItem(`${NOTIF_LAST_KEY}${uid}`, todayIso);
     }
     catch { }
@@ -100,24 +116,7 @@ export function computeCaseAlerts(cases) {
     return alerts;
 }
 function downloadHearingsIcs(cases) {
-    const active = cases.filter((c) => !isCaseClosedOrWithdrawn(c) && c.nextHearingDate && /^\d{4}-\d{2}-\d{2}$/.test(c.nextHearingDate));
-    if (!active.length) {
-        showToast("कॅलेंडरसाठी कोणतीही सुनावणी तारीख नाही.", "err");
-        return;
-    }
-    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Vyaj Cases Pro//MR"];
-    for (const c of active) {
-        const dt = String(c.nextHearingDate).replace(/-/g, "");
-        lines.push("BEGIN:VEVENT", `UID:${c.id}@vyaj-cases-pro`, `DTSTART;VALUE=DATE:${dt}`, `SUMMARY:सुनावणी: ${c.borrowerName} (${c.caseNo || c.cnr || ""})`, `LOCATION:${c.courtName || ""}`, `DESCRIPTION:वकील: ${c.advocateName || "-"} | स्टेज: ${c.stage || "-"}`, "END:VEVENT");
-    }
-    lines.push("END:VCALENDAR");
-    const blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `vyaj-hearings-${getIstTodayIso(0)}.ics`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    showToast(`📅 ${active.length} सुनावण्या .ics कॅलेंडर फाइलमध्ये सेव्ह झाल्या!`, "ok");
+    void import("./cases-tools.js").then(m => m.downloadHearingsIcs(cases));
 }
 function bindVoiceDictation(btn, target, langSel, statusEl) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;

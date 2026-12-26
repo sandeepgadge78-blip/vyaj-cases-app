@@ -6,6 +6,20 @@ export interface ProcessPixelsOpts {
 }
 
 export async function processPixels(data: Uint8ClampedArray, opts?: ProcessPixelsOpts): Promise<Uint8ClampedArray> {
+  if(typeof document!=="undefined" && typeof Worker!=="undefined" && data.length>200000){
+    let worker:Worker|undefined;
+    let timeout:ReturnType<typeof setTimeout>|undefined;
+    try {
+      worker=new Worker(new URL("./pixels-worker.js",import.meta.url),{type:"module"});
+      return await new Promise<Uint8ClampedArray>((resolve,reject)=>{
+        timeout=setTimeout(()=>reject(Error("Image worker timed out")),30000);
+        worker!.onmessage=e=>resolve(e.data);
+        worker!.onerror=reject;
+        worker!.postMessage({data,opts});
+      });
+    }catch{ /* fall back to local processing */ }
+    finally{clearTimeout(timeout);worker?.terminate();}
+  }
   const len = data.length;
   const w = opts?.width || 0;
   const h = opts?.height || 0;

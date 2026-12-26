@@ -1,3 +1,5 @@
+import { normStr, normPartyName, isFuzzySameParty, isCompleteCaseNo, findDuplicateActiveCaseGroups, duplicateScan } from "./duplicates.js";
+export { normPartyName, isCompleteCaseNo, findDuplicateActiveCaseGroups };
 import { getState, assertNotDemoSandbox } from "../core/store.js";
 import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image.js";
 import { db, getUserPaths } from "../core/firebase.js";
@@ -23,15 +25,6 @@ export const CASE_STAGES = [
     "दरखास्त (Execution)",
     "निकाली / तडजोड"
 ];
-export function isCompleteCaseNo(raw) {
-    const s = String(raw || "").replace(/\s+/g, " ").trim();
-    if (!s || s.length < 3)
-        return false;
-    if (/\bNO\.?\s*OF\s*\d{4}\b/i.test(s))
-        return false;
-    const withoutOfYear = s.replace(/\bOF\s*\d{4}\b/gi, "");
-    return /\d/.test(withoutOfYear);
-}
 export function sanitizeJudgeName(raw) {
     const s = String(raw || "").replace(/\s+/g, " ").trim();
     if (!s || s.length < 3)
@@ -110,6 +103,13 @@ function normalizeCaseRecord(raw, id) {
     return out;
 }
 let casesInFlight = null;
+export async function readCachedCases(uid) {
+    const user = getState().user;
+    const snap = await caseCollection(uid).get({ source: "cache" });
+    if (getState().user !== user || snap.empty)
+        throw Error("Offline cache unavailable");
+    return snap.docs.map((d) => normalizeCaseRecord({ ...d.data(), id: d.id }, d.id));
+}
 export async function listCourtCases(uid) {
     if (casesInFlight && casesInFlight.uid === uid)
         return casesInFlight.promise;
@@ -178,6 +178,8 @@ export async function saveCourtCase(uid, item, opts) {
         const snap = await tx.get(ref);
         caseCollection(uid);
         checkRevision(snap, item);
+        if (!snap.exists && (await tx.get(getUserPaths(uid).root.collection("meta").doc("trash_" + ref.id))).exists)
+            throw Error("Restore the deleted case first");
         const prior = snap.data() || {};
         if (prior.duplicateOf)
             throw new Error("Open the original case");
@@ -214,38 +216,19 @@ export async function deleteCourtCase(uid, item) {
         if (!(await caseCollection(uid).where(key, "==", item.id).limit(1).get({ source: "server" })).empty)
             throw new Error("Unlink related cases first");
     }
-    const pages = await ref.collection("docs").get({ source: "server" });
-    if (pages.size > 490)
-        throw new Error("एकाच वेळी इतकी कागदपत्रे हटवता येत नाहीत.");
+    const trashRef = getUserPaths(uid).root.collection("meta").doc("trash_" + ref.id);
     await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         caseCollection(uid);
         if (!snap.exists)
             return;
         checkRevision(snap, item);
-        const savedDocs = [];
-        let docsTruncated = false;
-        let approxBytes = JSON.stringify(snap.data() || {}).length;
-        for (const page of pages.docs) {
-            const pd = page.data();
-            const sz = JSON.stringify(pd || {}).length;
-            if (approxBytes + sz < 820000) {
-                savedDocs.push({ id: page.id, data: pd });
-                approxBytes += sz;
-            }
-            else {
-                docsTruncated = true;
-            }
-            tx.delete(page.ref);
-        }
-        const trashRef = getUserPaths(uid).root.collection("meta").doc("trash_" + ref.id);
+        if ((await tx.get(trashRef)).exists)
+            throw Error("Recycle Bin conflict");
         tx.set(trashRef, {
-            kind: "trash_case",
-            deletedAt: new Date().toISOString(),
+            kind: "trash_case", retained: true, deletedAt: new Date().toISOString(),
             expiresAt: Date.now() + 30 * 86400000,
-            caseData: { ...(snap.data() || {}), id: ref.id },
-            docs: savedDocs,
-            docsTruncated
+            caseData: { ...snap.data(), id: ref.id }
         });
         tx.delete(ref);
         writeAtomicAuditLog(tx, uid, "CASE_DELETED", ref.id);
@@ -338,12 +321,6 @@ export function parseFlexibleDateIso(raw) {
             return `${m[3]}-${mm}-${m[1].padStart(2, "0")}`;
     }
     return "";
-}
-function normStr(s) {
-    return String(s || "").toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/g, " ").trim();
-}
-export function normPartyName(s) {
-    return normStr(String(s || "").replace(/^(?:(?:mr|mrs|ms|miss|smt|shri|shree|dr|adv|sau|late|prop|m\/s)\.?\s+)+/i, ""));
 }
 function parseAmountNum(raw) {
     if (typeof raw === "number" && Number.isFinite(raw))
@@ -1140,113 +1117,39 @@ export function buildCaseUpsertPlan(existingCases, draft) {
         changes.push("फाईलमधील माहिती आधीच अद्ययावत आहे (तारीख सिंक)");
     return { action: "update", matchReason, existingCase: match, mergedCase: merged, changes };
 }
-function ocrEditDist(a, b) {
-    if (Math.abs(a.length - b.length) > 2)
-        return 3;
-    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
-        const cur = [i];
-        for (let j = 1; j <= b.length; j++)
-            cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-        if (cur.every(value => value > 2))
-            return 3;
-        prev = cur;
-    }
-    return prev[b.length];
-}
-function cleanOcrPersonKey(raw) {
-    return normPartyName(String(raw || "").replace(/[lI1|][{<]/g, "k").replace(/[{}\[\]~`]/g, ""));
-}
-function isFuzzySameParty(aRaw, bRaw) {
-    return samePartyKeys(partyKey(aRaw), partyKey(bRaw));
-}
-const unknownParty = normPartyName("अज्ञात ग्राहक");
-function partyKey(raw) {
-    const name = cleanOcrPersonKey(raw);
-    return { name, compact: name.replace(/\s+/g, ""), tokens: name.split(/\s+/).filter(t => t.length >= 2) };
-}
-function samePartyKeys(left, right) {
-    const { name: a, compact: ac, tokens: ta } = left;
-    const { name: b, compact: bc, tokens: tb } = right;
-    if (!a || !b || a === unknownParty || b === unknownParty)
-        return false;
-    if (a === b)
-        return true;
-    if (ac.length >= 10 && bc.length >= 10 && ocrEditDist(ac, bc) <= 2)
-        return true;
-    if (ta.length >= 2 && tb.length >= 2) {
-        const firstOk = ta[0] === tb[0] || (ta[0].length >= 5 && tb[0].length >= 5 && ocrEditDist(ta[0], tb[0]) <= 2);
-        const lastA = ta[ta.length - 1], lastB = tb[tb.length - 1];
-        const lastOk = lastA === lastB || (lastA.length >= 5 && lastB.length >= 5 && ocrEditDist(lastA, lastB) <= 2);
-        if (firstOk && lastOk)
-            return true;
-    }
-    return false;
-}
 function totalDocPagesCount(c) {
     const cf = (c.caseFiles || []).reduce((acc, d) => acc + Math.max(1, d.tags?.length || d.pageSubDocIds?.length || 1), 0);
     const cd = (c.courtDocs || []).reduce((acc, d) => acc + Math.max(1, d.pageSubDocIds?.length || d.pageCount || 1), 0);
     return cf + cd;
 }
-function* duplicateScan(cases) {
-    let comparisons = 0;
-    let started = performance.now();
-    const groups = [];
-    const seen = [];
-    const withoutCnr = [];
-    const byCnr = new Map();
-    const pairSeen = new Set();
-    for (const c of cases) {
-        if (c.duplicateOf)
-            continue;
-        const cnr = c.cnr?.replace(/[\s-]/g, "").toUpperCase();
-        const repeated = cnr && byCnr.has(cnr);
-        if (cnr) {
-            const prior = byCnr.get(cnr) || [];
-            if (prior.length) {
-                const pk = [prior[0].id, c.id].sort().join("|");
-                if (!pairSeen.has(pk)) {
-                    pairSeen.add(pk);
-                    groups.push([prior[0], c]);
-                }
-            }
-            prior.push(c);
-            byCnr.set(cnr, prior);
-        }
-        const current = { item: c, cnr, number: isCompleteCaseNo(c.caseNo) ? normStr(c.caseNo || "") : null, party: partyKey(c.borrowerName) };
-        for (const candidate of cnr && !repeated ? withoutCnr : seen) {
-            if (++comparisons % 128 === 0 && performance.now() - started >= 8) {
-                yield;
-                started = performance.now();
-            }
-            const other = candidate.item;
-            if ((candidate.cnr && cnr && candidate.cnr !== cnr) || other.caseType !== c.caseType ||
-                other.parentCaseId === c.id || c.parentCaseId === other.id)
-                continue;
-            if (current.number !== null && candidate.number !== null && current.number !== candidate.number)
-                continue;
-            if (!samePartyKeys(candidate.party, current.party))
-                continue;
-            const pk = [other.id, c.id].sort().join("|");
-            if (!pairSeen.has(pk)) {
-                pairSeen.add(pk);
-                groups.push([other, c]);
-            }
-        }
-        seen.push(current);
-        if (!cnr)
-            withoutCnr.push(current);
-    }
-    return groups;
-}
-export function findDuplicateActiveCaseGroups(cases) {
-    const scan = duplicateScan(cases);
-    let step = scan.next();
-    while (!step.done)
-        step = scan.next();
-    return step.value;
-}
 export async function reviewDuplicateGroups(cases, current) {
+    if (cases.length >= 120 && typeof Worker !== "undefined" && current()) {
+        let worker;
+        let timer;
+        try {
+            worker = new Worker(new URL("./duplicate-worker.js", import.meta.url), { type: "module" });
+            const rows = cases.map(({ id, caseType, caseNo, cnr, borrowerName, parentCaseId, duplicateOf }) => ({ id, caseType, caseNo, cnr, borrowerName, parentCaseId, duplicateOf }));
+            const pairs = await new Promise((resolve, reject) => {
+                const started = Date.now();
+                timer = setInterval(() => { if (!current())
+                    resolve(null);
+                else if (Date.now() - started > 60000)
+                    reject(Error("Worker timeout")); }, 200);
+                worker.onmessage = e => resolve(e.data);
+                worker.onerror = reject;
+                worker.postMessage(rows);
+            });
+            if (!pairs || !current())
+                return null;
+            const byId = new Map(cases.map(c => [c.id, c]));
+            return pairs.map(group => group.map(id => byId.get(id)));
+        }
+        catch { }
+        finally {
+            clearInterval(timer);
+            worker?.terminate();
+        }
+    }
     const scan = duplicateScan(cases);
     while (current()) {
         const step = scan.next();
@@ -1446,7 +1349,7 @@ export const DEFAULT_ADVOCATE_FEE = 6000;
 const K_DUP_VERIFIED = "vyaj_cases_dup_verified_v1";
 export function getVerifiedDupSet() {
     try {
-        return new Set(JSON.parse(localStorage.getItem(K_DUP_VERIFIED) || "[]"));
+        return new Set(JSON.parse(localStorage.getItem(K_DUP_VERIFIED + ":" + getState().user?.uid) || "[]"));
     }
     catch {
         return new Set();
@@ -1456,12 +1359,12 @@ export function markDupGroupVerified(group) {
     const s = getVerifiedDupSet();
     s.add(group.map((x) => x.id).sort().join("|"));
     try {
-        localStorage.setItem(K_DUP_VERIFIED, JSON.stringify([...s]));
+        localStorage.setItem(K_DUP_VERIFIED + ":" + getState().user?.uid, JSON.stringify([...s]));
     }
     catch { }
 }
 export function isCaseClosedOrWithdrawn(c) {
-    return c.status !== "active" || /withdraw|मागे|तडजोड बंद|disposed|closed|dismissed/i.test(c.stage || "");
+    return Boolean(c.userClosed) || c.status !== "active" || /withdraw|मागे|तडजोड बंद|disposed|closed|dismissed/i.test(c.stage || "");
 }
 export function isCaseWithdrawn(c) {
     return /withdraw|मागे/i.test(c.stage || "") || /withdraw|मागे/i.test(c.settlementMode || "");
@@ -1475,6 +1378,8 @@ export function getEffectivePrincipal(c) {
     if (Number(c.claimAmount || 0) > 0)
         return Number(c.claimAmount);
     for (const f of c.caseFiles || []) {
+        if (f.verified !== true)
+            continue;
         const fl = (f.fields || {});
         const raw = fl.claimAmount || fl.principal || fl.amount || "";
         const n = Number(String(raw).replace(/[^\d.]/g, ""));
@@ -1517,24 +1422,26 @@ export function computeCasesPortfolioTotals(cases) {
     let upcoming7Count = 0;
     let claimPaise = 0n;
     let expensesPaise = 0n;
-    let costsDue = 0n;
+    let netPendingPaise = 0n;
     let recoveredPaise = 0n;
     for (const c of cases) {
-        const isClosedOrWdr = isCaseClosedOrWithdrawn(c);
+        if (c.duplicateOf)
+            continue;
+        const isClosedOrWdr = c.userClosed || isCaseClosedOrWithdrawn(c);
         if (!isClosedOrWdr) {
             activeCount++;
             const d = diffDaysFromToday(c.nextHearingDate || "");
             if (d !== null && d >= 0 && d <= 7)
                 upcoming7Count++;
             claimPaise += toPaise(getEffectivePrincipal(c));
-            costsDue += recoverableExpenses(c);
+            const due = toPaise(getEffectivePrincipal(c)) + recoverableExpenses(c) - toPaise(getCaseRecoveryAmt(c));
+            if (due > 0n)
+                netPendingPaise += due;
         }
         expensesPaise += toPaise(c.expensesTotal || 0);
         recoveredPaise += toPaise(getCaseRecoveryAmt(c));
     }
-    const gross = claimPaise + costsDue;
-    const netPendingPaise = gross > recoveredPaise ? gross - recoveredPaise : 0n;
-    return { totalCount: cases.length, activeCount, upcoming7Count, claimPaise, expensesPaise, recoveredPaise, netPendingPaise };
+    return { totalCount: cases.filter(c => !c.duplicateOf).length, activeCount, upcoming7Count, claimPaise, expensesPaise, recoveredPaise, netPendingPaise };
 }
 const ECOURTS_LIVE_CFG_KEY = "vyaj_aap_ecourts_live_cfg_v1";
 let proxySession;
