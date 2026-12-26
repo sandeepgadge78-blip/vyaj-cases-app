@@ -1,5 +1,5 @@
 import { renderEditFormDecreeSectionHtml, bindEditFormDecreeLiveCalc, openDecreeCalculatorModal, getCaseDecreeSummary } from "./decree-engine.js";
-import { syncLicensesFromCloud, openLicenseVaultModal, openCaseLicensePickerModal, resolveCaseLicense, getUrgentLicenseAlerts, viewOrPrintLicenseCopy, getSavedLicenses } from "./license-vault.js";
+import { syncLicensesFromCloud, openLicenseVaultModal, openCaseLicensePickerModal, resolveCaseLicense, getUrgentLicenseAlerts, viewOrPrintLicenseCopy, getSavedLicenses, resetLicenseSession } from "./license-vault.js"; 
 import { computePortfolioVasuliTotals, renderVasuliTabHtml, wireVasuliTabEvents } from "./vasuli-pro.js";
 import {documentGroups,roles,type IndexedFile} from "./case-intake.js";
 import { openStatutoryBooksWorkspace } from "./books.js";

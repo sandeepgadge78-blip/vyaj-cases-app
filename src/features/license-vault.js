@@ -1,9 +1,19 @@
-import { getUserPaths } from "../core/firebase.js";
+import { getState } from "../core/store.js";
+import { getSavedGeminiKey, geminiRequest } from "../core/pdf-ai-pro.js";
+import { stableJson } from "../data/account-image.js";
+import { db, getUserPaths } from "../core/firebase.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
 import { loadTesseractOnDemand } from "./ocr-scanner.js";
-const K_LIC_VAULT = "vyaj_license_vault_v1";
 const imgMemCache = new Map();
-let vaultCache = loadLocalLicenses();
+let vaultCache = [];
+let owner = null;
+let version = 0;
+export function resetLicenseSession() {
+    owner = null;
+    version++;
+    vaultCache = [];
+    imgMemCache.clear();
+}
 export function normLicBase(raw) {
     return String(raw || "")
         .normalize("NFKC")
@@ -48,63 +58,70 @@ export function licenseSimilarity(aRaw, bRaw) {
     const maxLen = Math.max(a.length, b.length);
     return Math.max(0, (maxLen - levenshtein(a, b)) / maxLen);
 }
-function loadLocalLicenses() {
-    try {
-        const raw = localStorage.getItem(K_LIC_VAULT);
-        const parsed = raw ? JSON.parse(raw) : [];
-        return Array.isArray(parsed) ? parsed : [];
-    }
-    catch {
-        return [];
-    }
+export function getSavedLicenses() {
+    return owner && owner === getState().user ? vaultCache : [];
 }
-function saveLocalLicenses(list) {
-    vaultCache = list;
-    try {
-        localStorage.setItem(K_LIC_VAULT, JSON.stringify(list));
-    }
-    catch { }
-}
-export function getSavedLicenses() { return vaultCache; }
 export async function syncLicensesFromCloud(uid) {
-    if (!uid)
-        return vaultCache;
+    const user = getState().user;
+    if (!uid || user?.uid !== uid)
+        return [];
+    if (user !== owner) {
+        resetLicenseSession();
+        owner = user;
+    }
+    const ticket = ++version;
     try {
         const snap = await getUserPaths(uid).root.collection("meta").doc("licenseVault").get();
-        if (snap.exists) {
-            const items = (snap.data()?.items || []);
-            if (Array.isArray(items))
-                saveLocalLicenses(items);
-        }
+        if (ticket !== version || user !== getState().user)
+            return [];
+        const items = snap.exists ? snap.data()?.items : [];
+        vaultCache = Array.isArray(items) ? items : [];
     }
-    catch (e) {
-        console.warn("License Vault Pull:", e);
+    catch {
+        showToast("परवाने लोड झाले नाहीत. पुन्हा प्रयत्न करा.", "err");
     }
-    return vaultCache;
+    return getSavedLicenses();
 }
 async function pushLicensesToCloud(uid, list) {
-    saveLocalLicenses(list);
-    if (!uid)
-        return;
+    const user = getState().user;
+    if (!uid || user?.uid !== uid || user !== owner)
+        throw Error("Session changed");
     const clean = JSON.parse(JSON.stringify(list));
-    await getUserPaths(uid).root.collection("meta").doc("licenseVault").set({ items: clean, updatedAt: new Date().toISOString() });
+    const ref = getUserPaths(uid).root.collection("meta").doc("licenseVault");
+    const previous = vaultCache;
+    await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (getState().user !== user || stableJson(snap.data()?.items || []) !== stableJson(previous))
+            throw Error("Reload licenses before editing");
+        tx.set(ref, { items: clean, updatedAt: new Date().toISOString() });
+    });
+    if (getState().user === user) {
+        version++;
+        vaultCache = clean;
+    }
 }
 async function saveLicenseImageBlob(uid, imgId, dataUrl) {
-    imgMemCache.set(imgId, dataUrl);
+    if (getState().user?.uid !== uid)
+        throw Error("Session changed");
     if (!uid)
         return;
     await getUserPaths(uid).root.collection("meta").doc(`lic_img_${imgId}`).set({ dataUrl, updatedAt: new Date().toISOString() });
 }
 export async function loadLicenseImageBlob(uid, imgId) {
-    if (imgMemCache.has(imgId))
-        return imgMemCache.get(imgId) || "";
+    const user = getState().user;
+    if (user?.uid !== uid)
+        return "";
+    if (imgMemCache.has(uid + ":" + imgId))
+        return imgMemCache.get(uid + ":" + imgId) || "";
     if (!uid)
         return "";
     try {
         const snap = await getUserPaths(uid).root.collection("meta").doc(`lic_img_${imgId}`).get();
         const url = String(snap.data()?.dataUrl || "");
+        if (user !== getState().user)
+            return "";
         if (url)
-            imgMemCache.set(imgId, url);
+            imgMemCache.set(uid + ":" + imgId, url);
         return url;
     }
     catch {
@@ -112,7 +129,7 @@ export async function loadLicenseImageBlob(uid, imgId) {
     }
 }
 async function deleteLicenseImageBlob(uid, imgId) {
-    imgMemCache.delete(imgId);
+    imgMemCache.delete(uid + ":" + imgId);
     if (!uid)
         return;
     try {
@@ -161,10 +178,10 @@ export function checkSec13Validity(lic, loanDate) {
 }
 export function matchSavedLicenseCanonical(raw) {
     const norm = normLicBase(raw);
-    if (!norm || !vaultCache.length)
+    if (!norm || !getSavedLicenses().length)
         return norm;
     let bestLic = null, bestSim = 0;
-    for (const lic of vaultCache) {
+    for (const lic of getSavedLicenses()) {
         const sim = licenseSimilarity(norm, lic.licenseNo);
         if (sim > bestSim) {
             bestSim = sim;
@@ -177,10 +194,10 @@ export function resolveCaseLicense(c) {
     const raw = normLicBase(c.legalMeta?.licenseNo);
     if (!raw)
         return { status: "missing", raw: "", resolved: "", similarity: 0 };
-    if (!vaultCache.length)
+    if (!getSavedLicenses().length)
         return { status: "exact", raw, resolved: raw, similarity: 1 };
     let bestLic, bestSim = 0;
-    for (const lic of vaultCache) {
+    for (const lic of getSavedLicenses()) {
         const sim = licenseSimilarity(raw, lic.licenseNo);
         if (sim > bestSim) {
             bestSim = sim;
@@ -198,7 +215,7 @@ export function resolveCaseLicense(c) {
 }
 export function getUrgentLicenseAlerts() {
     const out = [];
-    for (const lic of vaultCache) {
+    for (const lic of getSavedLicenses()) {
         const badge = formatValidityBadge(getLatestValidPeriod(lic).validTo);
         if (badge.urgent)
             out.push({ lic, badge });
@@ -280,14 +297,13 @@ function doesOcrMatchManualLicense(ocrText, manualLic) {
     return { matched: false, reason: `❌ मॅच नाही! ${preview}` };
 }
 async function scanLicenseWithGeminiIfKey(dataUrl) {
-    const key = (localStorage.getItem("vyaj_gemini_api_key") || "").trim();
+    const key = getSavedGeminiKey();
     const b64 = dataUrl.split(",")[1] || "";
-    if (!key || !b64)
+    if (!key || !b64 || !confirm("परवान्याची प्रत Google Gemini कडे पाठवायची का?"))
         return "";
     for (const model of ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-flash-lite"]) {
         try {
-            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
-                method: "POST", headers: { "Content-Type": "application/json" },
+            const res = await geminiRequest(model, key, {
                 body: JSON.stringify({ contents: [{ parts: [{ text: "Extract the exact Money-Lending Licence Number, Holder Name, Valid From date (DD/MM/YYYY), and Valid To date (DD/MM/YYYY) from this Indian licence image. Reply in plain text only." }, { inline_data: { mime_type: "image/jpeg", data: b64 } }] }] })
             });
             if (!res.ok)
@@ -302,7 +318,7 @@ async function scanLicenseWithGeminiIfKey(dataUrl) {
 }
 async function runLicenseImageOcr(dataUrl, onStatus) {
     let combined = "";
-    if ((localStorage.getItem("vyaj_gemini_api_key") || "").trim()) {
+    if (getSavedGeminiKey()) {
         onStatus("✨ AI Vision ने परवाना तपासत आहे...");
         combined = await scanLicenseWithGeminiIfKey(dataUrl);
     }

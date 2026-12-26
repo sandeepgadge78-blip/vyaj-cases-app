@@ -1,5 +1,5 @@
 import { renderEditFormDecreeSectionHtml, bindEditFormDecreeLiveCalc, openDecreeCalculatorModal, getCaseDecreeSummary } from "./decree-engine.js";
-import { syncLicensesFromCloud, openLicenseVaultModal, openCaseLicensePickerModal, resolveCaseLicense, getUrgentLicenseAlerts, viewOrPrintLicenseCopy, getSavedLicenses } from "./license-vault.js";
+import { syncLicensesFromCloud, openLicenseVaultModal, openCaseLicensePickerModal, resolveCaseLicense, getUrgentLicenseAlerts, viewOrPrintLicenseCopy, getSavedLicenses, resetLicenseSession } from "./license-vault.js";
 import { computePortfolioVasuliTotals, renderVasuliTabHtml, wireVasuliTabEvents } from "./vasuli-pro.js";
 import { documentGroups, roles } from "./case-intake.js";
 import { openStatutoryBooksWorkspace } from "./books.js";
@@ -2553,10 +2553,17 @@ function closeCourtCasesWorkspace() {
     casesSort = "date";
 }
 let _licSyncedUid = "";
-async function refreshWorkspace(redraw = true) {
+export function resetWorkspaceSession() {
+    closeCourtCasesWorkspace();
+    resetLicenseSession();
+    _licSyncedUid = "";
+}
+async function refreshWorkspace(redraw = true, initial) {
     if (workspaceUid && _licSyncedUid !== workspaceUid) {
         _licSyncedUid = workspaceUid;
-        void syncLicensesFromCloud(workspaceUid).then(() => renderWorkspaceDom(false));
+        const session = getState().user;
+        void syncLicensesFromCloud(workspaceUid).then(() => { if (session === getState().user && workspaceUid && document.getElementById("courtCasesWorkspace"))
+            renderWorkspaceDom(false); });
     }
     const ticket = ++refreshTicket;
     if (!workspaceUid)
