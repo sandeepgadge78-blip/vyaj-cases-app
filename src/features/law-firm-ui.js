@@ -19,6 +19,7 @@ export function toggleCourtCompactMode() {
     return next;
 }
 export function injectLawFirmProCss() {
+    ensureLawFirmV302PolishCss();
     const _ex = document.getElementById("vcp-law-firm-pro-v3-css");
     if (_ex) {
         document.head.appendChild(_ex);
@@ -90,4 +91,66 @@ export function renderExecutiveKpiGridHtml(opts) {
 export function renderCaseCardQuickActionsHtml(c) {
     const advMob = String(c.advocateMobile || "").replace(/\D/g, "");
     return `<div class="lf-card-qbar" data-stop-open="1"><button type="button" class="lf-card-qbtn" data-stop-open="1" data-lf-qact="date" data-lf-cid="${esc(c.id)}">📅 तारीख</button><button type="button" class="lf-card-qbtn" data-stop-open="1" data-lf-qact="vasuli" data-lf-cid="${esc(c.id)}" style="color:#6ee7b7;border-color:rgba(52,211,153,.3)">💰 वसुली</button><button type="button" class="lf-card-qbtn" data-stop-open="1" data-lf-qact="decree" data-lf-cid="${esc(c.id)}" style="color:#fcd34d;border-color:rgba(251,191,36,.3)">⚖️ व्याज</button><button type="button" class="lf-card-qbtn" data-stop-open="1" data-lf-qact="adv" data-lf-cid="${esc(c.id)}" data-lf-mob="${esc(advMob)}" style="color:#93c5fd;border-color:rgba(96,165,250,.3)">📞 वकील</button></div>`;
+}
+function ensureLawFirmV302PolishCss() {
+    const id = 'vcp-lf-v302-css';
+    let st = document.getElementById(id);
+    if (!st) {
+        st = document.createElement('style');
+        st.id = id;
+        st.textContent = `
+      #courtCasesWorkspace .lf-next-hearing-strip {
+        padding: 8px 11px !important;
+        min-height: 44px !important;
+      }
+      #courtCasesWorkspace button.lf-compact-btn,
+      .lf-compact-btn {
+        min-height: 28px !important;
+        height: 28px !important;
+        max-height: 28px !important;
+        width: auto !important;
+        min-width: 0 !important;
+        aspect-ratio: auto !important;
+        padding: 0 11px !important;
+        border-radius: 999px !important;
+        line-height: 1 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 4px !important;
+        font-size: 0.70rem !important;
+        font-weight: 700 !important;
+        white-space: nowrap !important;
+        flex-shrink: 0 !important;
+      }
+      #courtCasesWorkspace .cases-action-row {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 7px !important;
+        margin: 0 0 8px 0 !important;
+        padding: 0 !important;
+      }
+      #courtCasesWorkspace .cases-action-row > button {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        flex: none !important;
+        height: 36px !important;
+        min-height: 36px !important;
+        max-height: 36px !important;
+        padding: 0 6px !important;
+        font-size: 0.72rem !important;
+        font-weight: 700 !important;
+        border-radius: 10px !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        gap: 4px !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+      }
+    `;
+    }
+    document.head.appendChild(st);
 }
