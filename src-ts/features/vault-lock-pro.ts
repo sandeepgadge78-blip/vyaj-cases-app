@@ -45,6 +45,13 @@ let _cooldownUntil = 0;
 let _autoLockTimer: any = null;
 
 function randSalt(): string {
+  try {
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+      const b = new Uint8Array(16);
+      crypto.getRandomValues(b);
+      return Array.from(b).map((x) => x.toString(16).padStart(2, "0")).join("");
+    }
+  } catch { /* fallback */ }
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
@@ -69,7 +76,7 @@ function ensureStealthCss(): void {
   if (document.getElementById("vcp-vault-stealth-css")) return;
   const st = document.createElement("style");
   st.id = "vcp-vault-stealth-css";
-  st.textContent = `body.vcp-stealth-locked #courtCasesWorkspace .cc-stat-val,body.vcp-stealth-locked #courtCasesWorkspace .cc-kpi-val,body.vcp-stealth-locked #courtCasesWorkspace #ccMonthlyCutTile b,body.vcp-stealth-locked #courtCasesWorkspace #ccCourtJamaTile b,body.vcp-stealth-locked #courtCasesWorkspace .case-b-card b,body.vcp-stealth-locked #courtCasesWorkspace .meta-box b{filter:blur(7px)!important;user-select:none!important;transition:filter .2s ease!important}`;
+  st.textContent = `body.vcp-stealth-locked #courtCasesWorkspace .lf-hero-amt,body.vcp-stealth-locked #courtCasesWorkspace .cc-stat-val,body.vcp-stealth-locked #courtCasesWorkspace .cc-kpi-val,body.vcp-stealth-locked #courtCasesWorkspace #ccMonthlyCutTile b,body.vcp-stealth-locked #courtCasesWorkspace #ccCourtJamaTile b,body.vcp-stealth-locked #courtCasesWorkspace .case-b-card b,body.vcp-stealth-locked #courtCasesWorkspace .meta-box b,body.vcp-privacy-blur #courtCasesWorkspace .lf-hero-amt,body.vcp-privacy-blur #courtCasesWorkspace #ccMonthlyCutTile b,body.vcp-privacy-blur #courtCasesWorkspace #ccCourtJamaTile b,body.vcp-privacy-blur #courtCasesWorkspace .case-b-card b{filter:blur(7px)!important;user-select:none!important;transition:filter .2s ease!important}`;
   document.head.appendChild(st);
 }
 
@@ -88,6 +95,13 @@ export function applyVaultStealthUi(): void {
 export function isVaultUnlocked(): boolean {
   if (!_cfgCache?.enabled) return true;
   return Date.now() < _unlockedUntil;
+}
+
+export function resetVaultLockSession(): void {
+  _cfgUid = ""; _cfgCache = null; _unlockedUntil = 0; _failedTries = 0; _cooldownUntil = 0;
+  if (_autoLockTimer) clearTimeout(_autoLockTimer);
+  _autoLockTimer = null;
+  document.body.classList.remove("vcp-stealth-locked", "vcp-privacy-blur");
 }
 
 export function lockVaultNow(silent = false): void {

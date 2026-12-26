@@ -1,5 +1,7 @@
 import { installLicenseModalBilingualEnhancer } from "./features/bilingual-ocr-engine.js";
-import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardHtml, openMasterProfileModal, shareDigitalVisitingCard } from "./features/master-profile.js";
+import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardHtml, openMasterProfileModal, shareDigitalVisitingCard, resetMasterProfileSession } from "./features/master-profile.js";
+import { requireVaultAccess, resetVaultLockSession } from "./features/vault-lock-pro.js";
+import { resetPoaSession } from "./features/poa-vault.js";
 import { clearGeminiSession } from "./core/pdf-ai-pro.js";
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
@@ -10,7 +12,7 @@ import { isWeeklyBackupDue } from "./features/cases-vault.js";
 import { maybeNotifyDailyHearings, computeCaseAlerts } from "./features/cases-suite.js";
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = "v3.0.2";
+const APP_VERSION = "v3.0.3";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases = [];
 function getSavedTheme() {
@@ -69,14 +71,14 @@ function getDrawerItems() {
         { id: "bulkadj", section: "मुख्य कामकाज", icon: "⚡", label: "एकत्र तारीख बदला (Bulk Update)", sub: "एका दिवसाच्या अनेक केसेसना नवीन तारीख द्या", keywords: "bulk adjourn update date stage multiple", action: async () => (await import("./features/cases-suite.js")).openBulkAdjournModal(cachedCases, undefined, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
         { id: "voicenote", section: "मुख्य कामकाज", icon: "🎙️", label: "बोलून सुनावणी नोंद (Voice Note)", sub: "मराठी / इंग्रजी बोलून कोर्ट ऑर्डर सेव्ह करा", keywords: "voice mic speech dictate hearing note marathi", action: async () => (await import("./features/cases-suite.js")).openVoiceHearingNoteModal(cachedCases, undefined, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
         { id: "qr", section: "मुख्य कामकाज", icon: "📷", label: "CNR QR स्कॅनर व केस शोध", sub: "eCourts QR स्कॅन करा किंवा 16-अंकी CNR शोधा", keywords: "qr scan cnr camera ecourts lookup", action: async () => (await import("./features/cases-suite.js")).openCnrQrScannerModal(cachedCases, "", () => { void refreshHomeData(); void openCasesWorkspace(); }) },
-        { id: "books", section: "मुख्य कामकाज", icon: "📚", label: "वैधानिक वह्या (Statutory Books)", sub: "Form 8, 9, 10, 13 व बॅलन्स शीट", keywords: "books statutory form 8 9 10 13", action: async () => (await import("./features/books.js")).openStatutoryBooksWorkspace(cachedCases, "balance") },
+        { id: "books", section: "मुख्य कामकाज", icon: "📚", label: "वैधानिक वह्या (Statutory Books)", sub: "Form 8, 9, 10, 13 व बॅलन्स शीट", keywords: "books statutory form 8 9 10 13", action: async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "books", async () => (await import("./features/books.js")).openStatutoryBooksWorkspace(cachedCases, "balance")); } },
         { id: "alerts", section: "मुख्य कामकाज", icon: "🔔", label: "स्मार्ट सुनावणी व मुदत अलर्ट", sub: "उद्याच्या सुनावण्या, NI 138, Darkhast + .ics", keywords: "alert bell reminder ni138 darkhast calendar notification", badgeHtml: alertCount > 0 ? `<span class="badge pending">${alertCount}</span>` : "", action: async () => (await import("./features/cases-suite.js")).openSmartAlertsModal(cachedCases) },
         { id: "calc", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "🧮", label: "महाराष्ट्र कोर्ट फी व मुदत कॅल्क्युलेटर", sub: "Ad Valorem कोर्ट फी, रिफंड व Limitation तारीख", keywords: "court fee calculator maharashtra limitation ni138 darkhast", action: async () => (await import("./features/cases-suite.js")).openCourtFeeLimitationModal() },
         { id: "dir", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "👨‍⚖️", label: "वकील व न्यायाधीश डिरेक्टरी", sub: "केस संख्या, वकील फी, थेट Call/WhatsApp", keywords: "advocate lawyer judge directory fee", action: async () => (await import("./features/cases-suite.js")).openAdvocateDirectoryModal(cachedCases) },
         { id: "timeline", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "🕒", label: "केस टाईमलाईन व संपूर्ण इतिहास", sub: "दाखल ते आजपर्यंतचा तारीखवार इतिहास", keywords: "timeline history hearing print whatsapp", action: async () => (await import("./features/cases-suite.js")).openCaseTimelineModal(cachedCases) },
         { id: "analytics", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "📊", label: "व्हिज्युअल Analytics व अडकलेल्या केसेस", sub: "वसुली चार्ट, स्टेज ग्राफ व 90+ दिवस अलर्ट", keywords: "analytics portfolio claim recovery expense stuck chart", action: async () => (await import("./features/cases-suite.js")).openPortfolioAnalyticsModal(cachedCases, () => { void refreshHomeData(); void openCasesWorkspace(); }) },
         { id: "bareacts", section: "अ‍ॅडव्हान्स्ड टूल्स", icon: "📖", label: "ऑफलाइन कायदेशीर संदर्भ (Bare Acts)", sub: "NI 138, BNS/BNSS/BSA 2023, Order 37, Sec 60", keywords: "bare acts law 138 bns bnss bsa order 37 limitation sec 60", action: async () => (await import("./features/cases-suite.js")).openLegalReadyReckonerModal() },
-        { id: "vault", section: "बॅकअप व सुरक्षा", icon: "🗄️", label: "Encrypted Backup Vault Pro", sub: "AES-256 Backup, 3-Mode Restore, CSV/JSON", keywords: "backup vault restore export import encrypt csv json", badgeHtml: backupDue ? `<span class="badge partial">बाकी</span>` : "", action: async () => (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData()) },
+        { id: "vault", section: "बॅकअप व सुरक्षा", icon: "🗄️", label: "Encrypted Backup Vault Pro", sub: "AES-256 Backup, 3-Mode Restore, CSV/JSON", keywords: "backup vault restore export import encrypt csv json", badgeHtml: backupDue ? `<span class="badge partial">बाकी</span>` : "", action: async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "docs", async () => (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData())); } },
         { id: "trash", section: "बॅकअप व सुरक्षा", icon: "🗑️", label: "Recycle Bin (हटवलेल्या केसेस)", sub: "३० दिवसांत हटवलेल्या केसेस परत आणा", keywords: "trash recycle bin delete restore recover", action: async () => (await import("./features/cases-vault.js")).openRecycleBinModal(() => { void refreshHomeData(); void openCasesWorkspace(); }) },
         { id: "security", section: "बॅकअप व सुरक्षा", icon: "🔐", label: "App Lock (PIN / Biometric) व प्रोफाईल", sub: "PIN, Fingerprint, Auto-Lock, फर्म माहिती", keywords: "pin lock biometric fingerprint profile settings", action: async () => (await import("./features/cases-security.js")).openProfileAndSecurityModal() },
         { id: "audit", section: "बॅकअप व सुरक्षा", icon: "🧾", label: "Audit Log नोंदवही", sub: "प्रत्येक केस बदलाची सुरक्षित नोंद", keywords: "audit log history security", action: async () => (await import("./features/cases-security.js")).openAuditLogModal() },
@@ -171,6 +173,7 @@ function openSideDrawer() {
     drawer.querySelector("#drwQuickPrivacy")?.addEventListener("click", () => {
         const next = !getState().ui.hideAmounts;
         setState({ ui: { hideAmounts: next } });
+        document.body.classList.toggle("vcp-privacy-blur", next);
         renderHomeDashboard();
         showToast(next ? "🙈 Privacy Mode चालू (रकमा लपवल्या)" : "👁️ Privacy Mode बंद", "ok");
         openSideDrawer();
@@ -470,8 +473,8 @@ async function boot() {
     if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update().catch(() => { }); }).catch(() => { });
         navigator.serviceWorker.addEventListener("controllerchange", () => {
-            if (!sessionStorage.getItem("vcp_sw_v262")) {
-                sessionStorage.setItem("vcp_sw_v262", "1");
+            if (!sessionStorage.getItem("vcp_sw_v303")) {
+                sessionStorage.setItem("vcp_sw_v303", "1");
                 location.reload();
             }
         });
@@ -480,6 +483,9 @@ async function boot() {
     auth.onAuthStateChanged(async (u) => {
         const version = ++authVersion;
         clearGeminiSession();
+        resetVaultLockSession();
+        resetPoaSession();
+        resetMasterProfileSession();
         cachedCases = [];
         if (getState().user) {
             const old = await import("./features/cases.js");
@@ -531,17 +537,3 @@ async function boot() {
 }
 installLicenseModalBilingualEnhancer();
 void boot();
-if (!window.vcpMasterProfDelegated) {
-    window.vcpMasterProfDelegated = true;
-    document.addEventListener("click", (ev) => {
-        const t = ev.target;
-        if (t?.closest?.("#drwMasterProfileEditBtn")) {
-            closeSideDrawer();
-            void openMasterProfileModal(getState().user?.uid || "", () => applyMasterProfileBranding());
-        }
-        else if (t?.closest?.("#drwShareCardBtn")) {
-            closeSideDrawer();
-            shareDigitalVisitingCard();
-        }
-    });
-}

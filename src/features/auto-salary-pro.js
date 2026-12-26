@@ -1,4 +1,5 @@
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
+import { syncCaseVasuliTotals } from "./vasuli-pro.js";
 const MR_MONTHS = ["जाने", "फेब्रु", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"];
 const fmtInr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 export function getCurrentYm() {
@@ -45,11 +46,6 @@ export function getEffectiveMonthlyRate(c) {
     return Number([...recs].sort((a, b) => (b.month || "").localeCompare(a.month || ""))[0]?.amount || 0);
 }
 export function recalcCaseVasuliTotals(c, nextReceipts) {
-    const anyC = c;
-    const courtPending = nextReceipts.filter((r) => r.status === "court_deposited").reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    const salaryWithdrawn = nextReceipts.filter((r) => r.status === "withdrawn").reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    const totalWithdrawn = salaryWithdrawn + Number(anyC.fullSettlement?.amount || 0);
-    const totalDeposited = totalWithdrawn + courtPending;
     const cleanReceipts = nextReceipts.map((r) => {
         const o = { id: r.id, month: r.month, amount: Number(r.amount) || 0, status: r.status };
         if (r.depositedDate)
@@ -64,14 +60,8 @@ export function recalcCaseVasuliTotals(c, nextReceipts) {
             o.mergedIntoMonth = r.mergedIntoMonth;
         return o;
     });
-    return {
-        ...c,
-        salaryReceipts: cleanReceipts,
-        courtDepositedTotal: totalDeposited,
-        courtWithdrawnTotal: totalWithdrawn,
-        recoveredTotal: Math.max(totalWithdrawn, Number(c.recoveredTotal || 0) - Math.max(0, Number(anyC.courtWithdrawnTotal || 0) - totalWithdrawn)),
-        updatedAt: new Date().toISOString()
-    };
+    const synced = syncCaseVasuliTotals({ ...c, salaryReceipts: cleanReceipts }, c);
+    return { ...synced, updatedAt: new Date().toISOString() };
 }
 export function computeMonthlyAndCourtStats(cases) {
     const curYm = getCurrentYm();
@@ -79,6 +69,8 @@ export function computeMonthlyAndCourtStats(cases) {
     const monthlyList = [];
     const courtList = [];
     for (const c of cases) {
+        if (c.duplicateOf)
+            continue;
         const recs = getReceipts(c);
         const pendingRows = recs.filter((r) => r.status === "court_deposited" && Number(r.amount) > 0).sort((a, b) => (b.month || "").localeCompare(a.month || ""));
         const pendingAmt = pendingRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
@@ -126,7 +118,7 @@ export async function runAutoMonthlySalaryTick(uid, cases, saveCase, force = fal
     let addedMonthsTotal = 0;
     let updatedCases = 0;
     for (const c of cases) {
-        if (isCaseClosedOrSettled(c) || isAutoSalaryPaused(c))
+        if (c.duplicateOf || isCaseClosedOrSettled(c) || isAutoSalaryPaused(c))
             continue;
         const rate = getEffectiveMonthlyRate(c);
         if (rate <= 0)
@@ -187,11 +179,16 @@ export async function runAutoMonthlySalaryTick(uid, cases, saveCase, force = fal
 export function openMonthlyCuttingHubModal(cases, initialTab, saveCase, onDone) {
     let tab = initialTab, localCases = [...cases];
     const applyCaseUpdate = async (updated, msg) => {
-        await saveCase(updated);
-        localCases = localCases.map((x) => x.id === updated.id ? updated : x);
-        showToast(msg, "ok");
-        await onDone();
-        render();
+        try {
+            await saveCase(updated);
+            localCases = localCases.map((x) => x.id === updated.id ? updated : x);
+            showToast(msg, "ok");
+            await onDone();
+            render();
+        }
+        catch (e) {
+            showToast(e?.message || "सेव्ह करताना त्रुटी आली", "err");
+        }
     };
     const render = () => {
         const st = computeMonthlyAndCourtStats(localCases), curYm = getCurrentYm();
@@ -340,12 +337,14 @@ export function openMonthlyCuttingHubModal(cases, initialTab, saveCase, onDone) 
                         return;
                     let cleaned = 0;
                     for (const c of dupCases) {
-                        const seen = new Set(), deduped = [];
-                        for (const r of getReceipts(c))
-                            if (!seen.has(r.month)) {
-                                seen.add(r.month);
-                                deduped.push(r);
-                            }
+                        const prio = (s) => (s === "withdrawn" ? 3 : s === "court_deposited" ? 2 : 1);
+                        const best = new Map();
+                        for (const r of getReceipts(c)) {
+                            const cur = best.get(r.month);
+                            if (!cur || prio(r.status) > prio(cur.status))
+                                best.set(r.month, r);
+                        }
+                        const deduped = [...best.values()];
                         const upd = recalcCaseVasuliTotals(c, deduped);
                         await saveCase(upd);
                         localCases = localCases.map((x) => x.id === upd.id ? upd : x);

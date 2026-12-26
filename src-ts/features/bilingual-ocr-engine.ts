@@ -119,12 +119,21 @@ export async function enhanceImageToCanvas(source: File | string, maxWidth = 170
   });
 }
 
+let _cachedPdfWorkerBlobUrl = "";
 async function loadPdfJsOnDemand(): Promise<any> {
   const g = globalThis as any;
   if (g.pdfjsLib && typeof g.pdfjsLib.getDocument === "function") return g.pdfjsLib;
   const mod = await import(/* @vite-ignore */ `${PDFJS_BASE}pdf.min.mjs`);
   const lib = mod?.default || mod;
-  if (lib?.GlobalWorkerOptions) lib.GlobalWorkerOptions.workerSrc = `${PDFJS_BASE}pdf.worker.min.mjs`;
+  if (lib?.GlobalWorkerOptions) {
+    if (!_cachedPdfWorkerBlobUrl) {
+      try {
+        const res = await fetch(`${PDFJS_BASE}pdf.worker.min.mjs`, { credentials: "omit" });
+        if (res.ok) _cachedPdfWorkerBlobUrl = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: "text/javascript" }));
+      } catch { /* fallback */ }
+    }
+    lib.GlobalWorkerOptions.workerSrc = _cachedPdfWorkerBlobUrl || `${PDFJS_BASE}pdf.worker.min.mjs`;
+  }
   g.pdfjsLib = lib;
   return lib;
 }

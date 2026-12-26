@@ -32,7 +32,8 @@ export interface MasterProfileData {
   updatedAt: string;
 }
 
-const LS_KEY = "vcp_master_profile_v1";
+const LS_KEY_PREFIX = "vcp_master_profile_v1_";
+const safeImgSrc = (s?: string) => (typeof s === "string" && /^data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/.test(s) ? s : "");
 const EMPTY_PROFILE: MasterProfileData = {
   appName: "", companyName: "", tagline: "", logoDataUrl: "",
   ownerNameEn: "", ownerNameMr: "", designation: "Proprietor",
@@ -45,18 +46,22 @@ const EMPTY_PROFILE: MasterProfileData = {
 let _profUid = "";
 let _profCache: MasterProfileData | null = null;
 
+export function resetMasterProfileSession(): void {
+  _profUid = ""; _profCache = null;
+}
+
 export function getCachedMasterProfile(): MasterProfileData {
   if (_profCache) return _profCache;
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = _profUid ? localStorage.getItem(LS_KEY_PREFIX + _profUid) : null;
     if (raw) { _profCache = { ...EMPTY_PROFILE, ...JSON.parse(raw) }; return _profCache!; }
   } catch { /* ignore */ }
   return { ...EMPTY_PROFILE };
 }
 
-function persistLocal(p: MasterProfileData): void {
+function persistLocal(p: MasterProfileData, uid = _profUid): void {
   _profCache = p;
-  try { localStorage.setItem(LS_KEY, JSON.stringify(p)); } catch { /* ignore */ }
+  if (uid) { try { localStorage.setItem(LS_KEY_PREFIX + uid, JSON.stringify(p)); } catch { /* ignore */ } }
 }
 
 export async function loadMasterProfile(uid: string, force = false): Promise<MasterProfileData> {
@@ -65,7 +70,7 @@ export async function loadMasterProfile(uid: string, force = false): Promise<Mas
   try {
     const snap = await db.collection("users").doc(uid).collection("meta").doc("masterProfile").get();
     _profUid = uid;
-    if (snap.exists) persistLocal({ ...EMPTY_PROFILE, ...(snap.data() || {}) } as MasterProfileData);
+    if (snap.exists) persistLocal({ ...EMPTY_PROFILE, ...(snap.data() || {}) } as MasterProfileData, uid);
     else _profCache = getCachedMasterProfile();
   } catch { _profCache = getCachedMasterProfile(); }
   applyMasterProfileBranding();
@@ -106,8 +111,8 @@ export function renderDrawerProfileCardHtml(email: string): string {
   const title = p.appName || p.companyName || "Vyaj Cases Pro";
   const owner = p.ownerNameEn || p.ownerNameMr || "तुमचं नाव सेट करा";
   const sub = p.companyName && p.companyName !== title ? p.companyName : (email || "प्रोफाइल अपडेट करा");
-  const avatar = p.logoDataUrl
-    ? `<img src="${p.logoDataUrl}" alt="Logo" style="width:46px;height:46px;border-radius:12px;object-fit:cover;border:1.5px solid rgba(96,165,250,.55);flex:0 0 46px" />`
+  const avatar = safeImgSrc(p.logoDataUrl)
+    ? `<img src="${safeImgSrc(p.logoDataUrl)}" alt="Logo" style="width:46px;height:46px;border-radius:12px;object-fit:cover;border:1.5px solid rgba(96,165,250,.55);flex:0 0 46px" />`
     : `<div style="width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:flex;align-items:center;justify-content:center;font-size:1.3rem;font-weight:800;color:#fff;flex:0 0 46px">${esc((owner || "V").slice(0, 1).toUpperCase())}</div>`;
   return `
     <div style="padding:11px;border-radius:14px;background:linear-gradient(135deg,rgba(37,99,235,.18),rgba(124,58,237,.14));border:1px solid rgba(96,165,250,.35);margin-bottom:10px">
@@ -136,7 +141,7 @@ export function renderProfileLetterheadHtml(): string {
   return `
     <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #1e293b;padding-bottom:8px;margin-bottom:12px">
       <div style="display:flex;align-items:center;gap:10px">
-        ${p.logoDataUrl ? `<img src="${p.logoDataUrl}" style="width:52px;height:52px;object-fit:contain;border-radius:6px" />` : ""}
+        ${safeImgSrc(p.logoDataUrl) ? `<img src="${safeImgSrc(p.logoDataUrl)}" style="width:52px;height:52px;object-fit:contain;border-radius:6px" />` : ""}
         <div>
           <div style="font-size:16px;font-weight:800;color:#0f172a">${esc(p.companyName || p.appName || "Legal Firm")}</div>
           ${p.tagline ? `<div style="font-size:11px;color:#475569">${esc(p.tagline)}</div>` : ""}
@@ -151,8 +156,8 @@ export function renderProfileLetterheadHtml(): string {
     </div>`;
 }
 
-export function shareDigitalVisitingCard(): void {
-  const p = getCachedMasterProfile();
+export function shareDigitalVisitingCard(override?: MasterProfileData): void {
+  const p = override || getCachedMasterProfile();
   if (!p.companyName && !p.ownerNameEn && !p.ownerNameMr && !p.mobile) { showToast("आधी तुमचं नाव, कंपनी व मोबाईल प्रोफाइलमध्ये सेव्ह करा.", "err"); return; }
   const lines = [
     `*${p.companyName || p.appName || "Legal Office"}*`,
@@ -255,7 +260,7 @@ export async function openMasterProfileModal(uid: string, onSaved?: () => void):
     card.querySelector("#mpClearSig")?.addEventListener("click", () => { captureCurrentTab(); draft.signatureDataUrl = ""; render(); });
     card.querySelector("#mpLogoFile")?.addEventListener("change", async (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return; captureCurrentTab(); try { draft.logoDataUrl = await compressImageToDataUrl(f, 360); render(); } catch { showToast("लोगो लोड करता आला नाही.", "err"); } });
     card.querySelector("#mpSigFile")?.addEventListener("change", async (e) => { const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return; captureCurrentTab(); try { draft.signatureDataUrl = await compressImageToDataUrl(f, 420); render(); } catch { showToast("सही लोड करता आली नाही.", "err"); } });
-    card.querySelector("#mpShareBtn")?.addEventListener("click", () => { captureCurrentTab(); persistLocal(draft); shareDigitalVisitingCard(); });
+    card.querySelector("#mpShareBtn")?.addEventListener("click", () => { captureCurrentTab(); shareDigitalVisitingCard(draft); });
     card.querySelector("#mpSaveBtn")?.addEventListener("click", async () => {
       captureCurrentTab();
       try { await saveMasterProfile(uid, draft); closeModal("masterProfileModal"); showToast("✅ Master Profile व Branding सेव्ह झाले!", "ok"); if (onSaved) onSaved(); }

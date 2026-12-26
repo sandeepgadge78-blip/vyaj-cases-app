@@ -5,6 +5,7 @@ import { renderProfileLetterheadHtml } from "./master-profile.js";
 const CHUNK_CHARS = 550_000;
 let _poaUid = "";
 let _poaIndex = {};
+export function resetPoaSession() { _poaUid = ""; _poaIndex = {}; }
 export function canonicalizeLicenseForPoa(raw) { return canonicalizeLicenseCode(raw || ""); }
 function safeDocKey(lic) { return canonicalizeLicenseForPoa(lic).replace(/[^A-Z0-9_-]/g, "_"); }
 export async function loadPoaIndex(uid, force = false) {
@@ -194,10 +195,10 @@ export async function openPoaManagerModal(uid, cases, defaultLicenseNo) {
         <button type="button" class="primary" id="poaUploadBtn" style="width:100%;padding:10px;font-weight:800">☁️ Multi-Page Master POA सेव्ह करा</button>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
-        <div style="font-size:.82rem;font-weight:700;color:#cbd5e1">सेव्ह केलेले Master POA (${items.length})</div>
+        <div id="poaListHdr" style="font-size:.82rem;font-weight:700;color:#cbd5e1">सेव्ह केलेले Master POA (${items.length})</div>
         <input id="poaSearchInp" value="${esc(searchQ)}" placeholder="🔍 POA मजकूर / क्र. शोधा..." style="max-width:170px;padding:5px 8px;font-size:.74rem" />
       </div>
-      ${items.length ? items.map((it) => `
+      <div id="poaSavedList">${items.length ? items.map((it) => `
         <div style="padding:10px;border-radius:10px;background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.28);margin-bottom:8px">
           <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:800;color:#34d399;font-size:.9rem">🪪 ${esc(it.licenseNo)}</div><span class="badge">${it.pageCount || 1} पाने</span></div>
           <div style="font-size:.73rem;color:#cbd5e1">📄 ${esc(it.fileName)} (${Math.max(1, Math.round(it.sizeBytes / 1024))} KB)</div>
@@ -208,7 +209,7 @@ export async function openPoaManagerModal(uid, cases, defaultLicenseNo) {
             <button type="button" class="xs" data-poa-del="${esc(it.licenseNo)}" style="color:#f87171;border-color:rgba(248,113,113,.35)">🗑️ काढा</button>
           </div>
         </div>
-      `).join("") : `<div style="font-size:.78rem;color:#94a3b8;text-align:center;padding:12px">अद्याप कोणताही Power of Attorney जोडलेला नाही.</div>`}
+      `).join("") : `<div style="font-size:.78rem;color:#94a3b8;text-align:center;padding:12px">अद्याप कोणताही Power of Attorney जोडलेला नाही.</div>`}</div>
     `);
         const stEl = card.querySelector("#poaStatus");
         const licInp = card.querySelector("#poaLicInp");
@@ -216,7 +217,22 @@ export async function openPoaManagerModal(uid, cases, defaultLicenseNo) {
         const prinInp = card.querySelector("#poaPrincipalInp");
         const holdInp = card.querySelector("#poaHolderInp");
         card.querySelector("#poaCloseBtn")?.addEventListener("click", () => closeModal("poaManagerModal"));
-        card.querySelector("#poaSearchInp")?.addEventListener("input", (e) => { searchQ = e.target.value; render(); });
+        card.querySelector("#poaSearchInp")?.addEventListener("input", (e) => {
+            searchQ = e.target.value;
+            const qq = searchQ.trim().toLowerCase();
+            const filtered = Object.values(_poaIndex).filter((it) => !qq || `${it.licenseNo} ${it.holderName || ""} ${it.principalName || ""} ${it.regNo || ""} ${it.extractedText || ""}`.toLowerCase().includes(qq)).sort((a, b) => a.licenseNo.localeCompare(b.licenseNo));
+            const hdr = card.querySelector("#poaListHdr");
+            if (hdr)
+                hdr.textContent = `सेव्ह केलेले Master POA (${filtered.length})`;
+            const host = card.querySelector("#poaSavedList");
+            if (host) {
+                host.innerHTML = filtered.length ? filtered.map((it) => `<div style="padding:10px;border-radius:10px;background:rgba(16,185,129,.08);border:1px solid rgba(16,185,129,.28);margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:center"><div style="font-weight:800;color:#34d399;font-size:.9rem">🪪 ${esc(it.licenseNo)}</div><span class="badge">${it.pageCount || 1} पाने</span></div><div style="font-size:.73rem;color:#cbd5e1">📄 ${esc(it.fileName)} (${Math.max(1, Math.round(it.sizeBytes / 1024))} KB)</div>${it.principalName || it.holderName || it.regNo ? `<div style="font-size:.72rem;color:#94a3b8">${esc([it.principalName ? `देणार: ${it.principalName}` : "", it.holderName ? `धारक: ${it.holderName}` : "", it.regNo ? `Reg: ${it.regNo}` : ""].filter(Boolean).join(" • "))}</div>` : ""}<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button type="button" class="primary xs" data-poa-view="${esc(it.licenseNo)}">👁️ सर्व पाने पहा</button><button type="button" class="sm xs" data-poa-dl="${esc(it.licenseNo)}">🖨️ A4 Print/PDF</button><button type="button" class="xs" data-poa-del="${esc(it.licenseNo)}" style="color:#f87171;border-color:rgba(248,113,113,.35)">🗑️ काढा</button></div></div>`).join("") : `<div style="font-size:.78rem;color:#94a3b8;text-align:center;padding:12px">कोणताही POA सापडला नाही.</div>`;
+                host.querySelectorAll("[data-poa-view]").forEach((b) => b.addEventListener("click", () => void viewPoaForLicense(uid, b.getAttribute("data-poa-view") || "", "view")));
+                host.querySelectorAll("[data-poa-dl]").forEach((b) => b.addEventListener("click", () => void viewPoaForLicense(uid, b.getAttribute("data-poa-dl") || "", "download")));
+                host.querySelectorAll("[data-poa-del]").forEach((b) => b.addEventListener("click", async () => { const lic = b.getAttribute("data-poa-del") || ""; if (!confirm(`${lic} चा Master Power of Attorney काढायचा का?`))
+                    return; await deletePoaRecord(uid, lic); showToast(`🗑️ ${lic} चा POA काढला.`, "ok"); render(); }));
+            }
+        });
         card.querySelector("#poaFileInp")?.addEventListener("change", async (e) => {
             const files = Array.from(e.target.files || []);
             if (!files.length)

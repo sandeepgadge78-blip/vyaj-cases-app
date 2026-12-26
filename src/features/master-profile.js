@@ -1,6 +1,7 @@
 import { db } from "../core/firebase.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
-const LS_KEY = "vcp_master_profile_v1";
+const LS_KEY_PREFIX = "vcp_master_profile_v1_";
+const safeImgSrc = (s) => (typeof s === "string" && /^data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/.test(s) ? s : "");
 const EMPTY_PROFILE = {
     appName: "", companyName: "", tagline: "", logoDataUrl: "",
     ownerNameEn: "", ownerNameMr: "", designation: "Proprietor",
@@ -11,11 +12,15 @@ const EMPTY_PROFILE = {
 };
 let _profUid = "";
 let _profCache = null;
+export function resetMasterProfileSession() {
+    _profUid = "";
+    _profCache = null;
+}
 export function getCachedMasterProfile() {
     if (_profCache)
         return _profCache;
     try {
-        const raw = localStorage.getItem(LS_KEY);
+        const raw = _profUid ? localStorage.getItem(LS_KEY_PREFIX + _profUid) : null;
         if (raw) {
             _profCache = { ...EMPTY_PROFILE, ...JSON.parse(raw) };
             return _profCache;
@@ -24,12 +29,14 @@ export function getCachedMasterProfile() {
     catch { }
     return { ...EMPTY_PROFILE };
 }
-function persistLocal(p) {
+function persistLocal(p, uid = _profUid) {
     _profCache = p;
-    try {
-        localStorage.setItem(LS_KEY, JSON.stringify(p));
+    if (uid) {
+        try {
+            localStorage.setItem(LS_KEY_PREFIX + uid, JSON.stringify(p));
+        }
+        catch { }
     }
-    catch { }
 }
 export async function loadMasterProfile(uid, force = false) {
     if (!uid)
@@ -42,7 +49,7 @@ export async function loadMasterProfile(uid, force = false) {
         const snap = await db.collection("users").doc(uid).collection("meta").doc("masterProfile").get();
         _profUid = uid;
         if (snap.exists)
-            persistLocal({ ...EMPTY_PROFILE, ...(snap.data() || {}) });
+            persistLocal({ ...EMPTY_PROFILE, ...(snap.data() || {}) }, uid);
         else
             _profCache = getCachedMasterProfile();
     }
@@ -87,8 +94,8 @@ export function renderDrawerProfileCardHtml(email) {
     const title = p.appName || p.companyName || "Vyaj Cases Pro";
     const owner = p.ownerNameEn || p.ownerNameMr || "तुमचं नाव सेट करा";
     const sub = p.companyName && p.companyName !== title ? p.companyName : (email || "प्रोफाइल अपडेट करा");
-    const avatar = p.logoDataUrl
-        ? `<img src="${p.logoDataUrl}" alt="Logo" style="width:46px;height:46px;border-radius:12px;object-fit:cover;border:1.5px solid rgba(96,165,250,.55);flex:0 0 46px" />`
+    const avatar = safeImgSrc(p.logoDataUrl)
+        ? `<img src="${safeImgSrc(p.logoDataUrl)}" alt="Logo" style="width:46px;height:46px;border-radius:12px;object-fit:cover;border:1.5px solid rgba(96,165,250,.55);flex:0 0 46px" />`
         : `<div style="width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#7c3aed);display:flex;align-items:center;justify-content:center;font-size:1.3rem;font-weight:800;color:#fff;flex:0 0 46px">${esc((owner || "V").slice(0, 1).toUpperCase())}</div>`;
     return `
     <div style="padding:11px;border-radius:14px;background:linear-gradient(135deg,rgba(37,99,235,.18),rgba(124,58,237,.14));border:1px solid rgba(96,165,250,.35);margin-bottom:10px">
@@ -117,7 +124,7 @@ export function renderProfileLetterheadHtml() {
     return `
     <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #1e293b;padding-bottom:8px;margin-bottom:12px">
       <div style="display:flex;align-items:center;gap:10px">
-        ${p.logoDataUrl ? `<img src="${p.logoDataUrl}" style="width:52px;height:52px;object-fit:contain;border-radius:6px" />` : ""}
+        ${safeImgSrc(p.logoDataUrl) ? `<img src="${safeImgSrc(p.logoDataUrl)}" style="width:52px;height:52px;object-fit:contain;border-radius:6px" />` : ""}
         <div>
           <div style="font-size:16px;font-weight:800;color:#0f172a">${esc(p.companyName || p.appName || "Legal Firm")}</div>
           ${p.tagline ? `<div style="font-size:11px;color:#475569">${esc(p.tagline)}</div>` : ""}
@@ -131,8 +138,8 @@ export function renderProfileLetterheadHtml() {
       </div>
     </div>`;
 }
-export function shareDigitalVisitingCard() {
-    const p = getCachedMasterProfile();
+export function shareDigitalVisitingCard(override) {
+    const p = override || getCachedMasterProfile();
     if (!p.companyName && !p.ownerNameEn && !p.ownerNameMr && !p.mobile) {
         showToast("आधी तुमचं नाव, कंपनी व मोबाईल प्रोफाइलमध्ये सेव्ह करा.", "err");
         return;
@@ -274,7 +281,7 @@ export async function openMasterProfileModal(uid, onSaved) {
         catch {
             showToast("सही लोड करता आली नाही.", "err");
         } });
-        card.querySelector("#mpShareBtn")?.addEventListener("click", () => { captureCurrentTab(); persistLocal(draft); shareDigitalVisitingCard(); });
+        card.querySelector("#mpShareBtn")?.addEventListener("click", () => { captureCurrentTab(); shareDigitalVisitingCard(draft); });
         card.querySelector("#mpSaveBtn")?.addEventListener("click", async () => {
             captureCurrentTab();
             try {

@@ -37,19 +37,21 @@ export function computeDecreeBreakdown(inp) {
     const netBalance = Math.max(0, grossTotal - recovered);
     return { days, years, months, remDays, principal, courtCosts, interestTotal, dailyInterest, monthlyInterest, yearlyInterest, grossTotal, recovered, netBalance };
 }
-export function buildMonthlyPayoffSchedule(openingBalance, principalForSimple, ratePct, monthlyPayment, startIso, maxMonths = 24) {
+export function buildMonthlyPayoffSchedule(openingBalance, principalForSimple, ratePct, monthlyPayment, startIso, maxMonths = 24, mode = "simple") {
     const rows = [];
     let bal = Math.max(0, openingBalance);
     const pay = Math.max(0, monthlyPayment);
     const baseDate = startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? new Date(`${startIso}T00:00:00`) : new Date();
     const monthlySimple = (Math.max(0, principalForSimple) * Math.max(0, ratePct)) / 1200;
-    const neverClears = pay > 0 && ratePct > 0 && pay <= monthlySimple && bal > pay;
+    const monthlyCompRate = ratePct > 0 ? Math.pow(1 + ratePct / 100, 1 / 12) - 1 : 0;
+    const firstMonthInt = ratePct > 0 ? (mode === "compound_yearly" ? bal * monthlyCompRate : Math.min(monthlySimple, (bal * ratePct) / 1200)) : 0;
+    const neverClears = pay > 0 && ratePct > 0 && pay <= firstMonthInt && bal > pay;
     let totalFutureInterest = 0, monthsToClear = bal <= 0 ? 0 : null;
     const limit = pay > 0 ? Math.min(120, Math.max(maxMonths, 60)) : maxMonths;
     for (let i = 1; i <= limit && bal > 0.5; i++) {
         const dt = new Date(baseDate.getFullYear(), baseDate.getMonth() + i, 1);
         const label = dt.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
-        const mInt = ratePct > 0 ? Math.min(monthlySimple, (bal * ratePct) / 1200) : 0;
+        const mInt = ratePct > 0 ? (mode === "compound_yearly" ? bal * monthlyCompRate : Math.min(monthlySimple, (bal * ratePct) / 1200)) : 0;
         totalFutureInterest += mInt;
         const due = bal + mInt;
         const actualPay = pay > 0 ? Math.min(due, pay) : 0;
@@ -148,7 +150,7 @@ export function openDecreeCalculatorModal(c, onSaveCase, onDone) {
     const recovered = Number(c.recoveredTotal || 0);
     const render = () => {
         const res = computeDecreeBreakdown({ principal, courtCosts, ratePct, startDate, asOfDate, recovered, mode });
-        const proj = buildMonthlyPayoffSchedule(res.netBalance, principal, ratePct, monthlyCut, asOfDate, 24);
+        const proj = buildMonthlyPayoffSchedule(res.netBalance, principal, ratePct, monthlyCut, asOfDate, 24, mode);
         openModal("decreeCalcModal", `
       <div class="modal-head"><h3>⚖️ Judgment व कोर्ट व्याज हिशोब — ${esc(c.borrowerName)}</h3><button type="button" class="sm" id="dcX">✕</button></div>
       <div class="grid-2" style="margin-bottom:6px"><div class="field-group"><label>Judgment / डिक्री मुद्दल (₹)</label><input type="number" id="dcPrin" value="${principal}" /></div><div class="field-group"><label>कोर्ट मंजूर खर्च / Cost (₹)</label><input type="number" id="dcCost" value="${courtCosts}" /></div></div>

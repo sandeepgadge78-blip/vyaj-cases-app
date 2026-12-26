@@ -16,8 +16,7 @@ export function toggleCourtCompactMode(): boolean {
 }
 
 export function injectLawFirmProCss(): void {
-  ensureLawFirmV302PolishCss();
-  const _ex = document.getElementById("vcp-law-firm-pro-v3-css"); if (_ex) { document.head.appendChild(_ex); return; }
+  const _ex = document.getElementById("vcp-law-firm-pro-v3-css"); if (_ex) { document.head.appendChild(_ex); ensureLawFirmV302PolishCss(); return; }
   const st = document.createElement("style");
   st.id = "vcp-law-firm-pro-v3-css";
   st.textContent = `
@@ -48,10 +47,12 @@ export function injectLawFirmProCss(): void {
 #courtCasesWorkspace.vcp-court-compact .lf-collapsible-dash { display: none !important; }
 `;
   document.head.appendChild(st);
+  ensureLawFirmV302PolishCss();
 }
 
 export function renderNextHearingStripHtml(cases: CourtCase[]): string {
   const upcoming = cases
+    .filter((c) => !c.duplicateOf && !c.userClosed && c.status !== "closed")
     .map((c) => ({ c, d: c.nextHearingDate ? diffDaysFromToday(c.nextHearingDate) : null }))
     .filter((x) => x.d !== null && x.d >= 0)
     .sort((a, b) => (a.d! - b.d!));
@@ -76,7 +77,7 @@ export function renderExecutiveKpiGridHtml(opts: { totalCount: number; activeCou
     <div class="lf-kpi-row3">
       <div class="lf-kpi-pill${sel("all")}" data-cf="all"><div class="lf-kpi-lbl">⚖️ डॅशबोर्ड</div><div class="lf-kpi-num">${opts.totalCount}</div></div>
       <div class="lf-kpi-pill${sel("active")}" data-cf="active"><div class="lf-kpi-lbl">🟢 चालू केसेस</div><div class="lf-kpi-num" style="color:#34d399">${opts.activeCount}</div></div>
-      <div class="lf-kpi-pill${sel("withdrawn")}" data-cf="withdrawn" id="ccClosedAccountsTile"><div class="lf-kpi-lbl">🔒 बंद खाते</div><div class="lf-kpi-num" style="color:#f5c542">${opts.closedAccountsCount}</div></div>
+      <div class="lf-kpi-pill${sel("userClosed")}" data-cf="userClosed" id="ccClosedAccountsTile"><div class="lf-kpi-lbl">🔒 बंद खाते</div><div class="lf-kpi-num" style="color:#f5c542">${opts.closedAccountsCount}</div></div>
     </div>
     <div class="lf-kpi-row2">
       <div class="lf-hero-card${sel("claim")}" data-cf="claim"><div class="lf-kpi-lbl">⚖️ एकूण दावा रक्कम</div><div class="lf-hero-amt" style="color:#f8fafc">${esc(opts.claimText)}</div><div style="font-size:.66rem;color:#64748b;margin-top:3px">सर्व सक्रिय व डिक्री केसेस</div></div>
@@ -97,7 +98,7 @@ function ensureLawFirmV302PolishCss(): void {
     st = document.createElement('style');
     st.id = id;
     st.textContent = `
-      #courtCasesWorkspace .lf-next-hearing-strip {
+      #courtCasesWorkspace .lf-hearing-strip {
         padding: 8px 11px !important;
         min-height: 44px !important;
       }
