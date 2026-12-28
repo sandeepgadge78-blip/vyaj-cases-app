@@ -14,7 +14,7 @@ import { maybeNotifyDailyHearings,computeCaseAlerts } from "./features/cases-sui
 import { closeAllModals, esc, showToast, fmtDateShort } from "./ui/dom-utils.js";
 
 const $ = (id: string) => document.getElementById(id);
-const APP_VERSION = "v3.0.6";
+const APP_VERSION = "v3.0.7";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
 
@@ -536,5 +536,6 @@ async function boot() {
 
 installLicenseModalBilingualEnhancer();
 void boot();
+void import("./ui/marathi-assist.js").then((m) => m.initMarathiAssist()).catch(() => {});
 
 

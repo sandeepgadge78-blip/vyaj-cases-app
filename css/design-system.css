@@ -2,3 +2,18 @@
 
 /* 120Hz Off-Screen Card Culling */
 .case-b-card, .borrower-card, .b-card { content-visibility: auto; contain-intrinsic-size: 148px; }
+
+/* Legal Court Pro English -> Marathi Assist Bar (v3.0.7) */
+.mrAssistBar{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:5px;padding:6px 7px;border-radius:10px;background:rgba(15,23,42,.94);border:1px solid rgba(74,222,128,.45);box-shadow:0 4px 12px rgba(0,0,0,.35)}
+body.light-mode .mrAssistBar{background:#f0fdf4;border-color:#86efac;box-shadow:0 2px 8px rgba(15,23,42,.08)}
+.mrAssistTag{font-size:.66rem;font-weight:800;color:var(--accent-2,#4ade80);letter-spacing:.2px;white-space:nowrap}
+.mrAssistChip{min-height:30px!important;padding:4px 9px!important;font-size:.78rem!important;font-weight:800!important;border-radius:8px!important;background:#14532d!important;color:#f0fdf4!important;border:1px solid rgba(74,222,128,.55)!important;text-align:left;line-height:1.25;max-width:100%;white-space:normal;word-break:break-word}
+body.light-mode .mrAssistChip{background:#15803d!important;color:#fff!important}
+.mrAssistChipAlt{background:#1e293b!important;color:#e2e8f0!important;border-color:rgba(148,163,184,.45)!important;font-weight:700!important}
+body.light-mode .mrAssistChipAlt{background:#e2e8f0!important;color:#0f172a!important}
+.mrAssistChipMean{background:#1e3a5f!important;color:#e0f2fe!important;border-color:rgba(125,211,252,.5)!important}
+body.light-mode .mrAssistChipMean{background:#0369a1!important;color:#fff!important}
+.mrAssistVoice{min-height:28px!important;padding:3px 8px!important;font-size:.7rem!important;font-weight:800!important;border-radius:8px!important;background:#4c1d95!important;color:#ede9fe!important;border:1px solid rgba(196,181,253,.45)!important}
+.mrAssistUndo{min-height:28px!important;padding:3px 8px!important;font-size:.7rem!important;border-radius:8px!important;background:#78350f!important;color:#fef3c7!important;border:1px solid rgba(251,191,36,.45)!important}
+.mrAssistClose{margin-left:auto;min-height:26px!important;min-width:26px!important;padding:2px 6px!important;font-size:.7rem!important;border-radius:7px!important;background:transparent!important;color:var(--muted,#94a3b8)!important;border-color:transparent!important}
+@media print{.mrAssistBar{display:none!important}}
