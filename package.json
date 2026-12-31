@@ -10,8 +10,13 @@
     "build": "tsc && node scripts/build.mjs"
   },
   "devDependencies": {
+    "@capacitor/cli": "^6.2.4",
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
     "typescript": "^5.8.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.4"
   }
 }

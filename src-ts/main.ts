@@ -4,6 +4,7 @@ import { requireVaultAccess, resetVaultLockSession, loadVaultLockConfig, lockVau
 import { resetPoaSession } from "./features/poa-vault.js";
 import {clearGeminiSession} from "./core/pdf-ai-pro.js";
 import { terminateImageWorkerPool } from "./core/background.js";
+import { nativeSetSecureScreen } from "./core/native-bridge.js";
 // Vyaj Cases Pro v2.3 - Main Controller with App Shortcuts, Share Target, CNR QR, Court Fee Calculator, Calendar, Bulk Update, Voice Notes & Recycle Bin
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
@@ -190,6 +191,7 @@ function openSideDrawer() {
     const next = !getState().ui.hideAmounts;
     setState({ ui: { hideAmounts: next } });
     document.body.classList.toggle("vcp-privacy-blur", next);
+    void nativeSetSecureScreen(next);
     renderHomeDashboard();
     showToast(next ? "🙈 Privacy Mode चालू (रकमा लपवल्या)" : "👁️ Privacy Mode बंद", "ok");
     openSideDrawer();

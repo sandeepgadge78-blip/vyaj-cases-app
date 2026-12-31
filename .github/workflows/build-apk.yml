@@ -1,0 +1,53 @@
+name: Build Vyaj Cases Pro Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Typecheck, Test & Build Web Bundle
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Generate Capacitor Android Project & Inject Native Plugins
+        run: |
+          rm -rf android
+          npx cap add android
+          node scripts/setup-android-native.mjs
+          npx cap sync android
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload Vyaj Cases Pro APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vyaj-Cases-Pro-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
