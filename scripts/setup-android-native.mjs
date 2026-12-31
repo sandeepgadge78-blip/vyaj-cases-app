@@ -42,3 +42,12 @@ if (existsSync("icon-512.png")) {
   }
 }
 console.log("Android native plugin (ML Kit Devanagari + PdfRenderer + Biometric + FLAG_SECURE) configured!");
+
+import { readFileSync as __rV, writeFileSync as __wV, existsSync as __eV } from 'node:fs';
+if (__eV('android/variables.gradle')) {
+  let __vc = __rV('android/variables.gradle', 'utf8');
+  if (!__vc.includes('rgcfaIncludeGoogle')) {
+    __vc = __vc.replace('ext {', 'ext {\n    rgcfaIncludeGoogle = true');
+    __wV('android/variables.gradle', __vc);
+  }
+}

@@ -39,6 +39,12 @@ jobs:
           node scripts/setup-android-native.mjs
           npx cap sync android
 
+      - name: Restore Keystore & google-services.json
+        run: |
+          mkdir -p ~/.android android/app
+          if [ -n "${{ secrets.ANDROID_KEYSTORE_B64 }}" ]; then echo "${{ secrets.ANDROID_KEYSTORE_B64 }}" | base64 -d > ~/.android/debug.keystore; fi
+          if [ -n "${{ secrets.GOOGLE_SERVICES_JSON_B64 }}" ]; then echo "${{ secrets.GOOGLE_SERVICES_JSON_B64 }}" | base64 -d > android/app/google-services.json; fi
+
       - name: Build Android APK
         working-directory: android
         run: |

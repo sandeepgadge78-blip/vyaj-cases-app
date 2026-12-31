@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { installLicenseModalBilingualEnhancer } from "./features/bilingual-ocr-engine.js";
 import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardHtml, openMasterProfileModal, shareDigitalVisitingCard, resetMasterProfileSession } from "./features/master-profile.js";
 import { requireVaultAccess, resetVaultLockSession, loadVaultLockConfig, lockVaultNow, openVaultSecuritySettingsModal } from "./features/vault-lock-pro.js";
@@ -454,8 +456,16 @@ function wireEvents() {
   $("googleLoginBtn")?.addEventListener("click", async () => {
     setAuthMsg("Google Sign-In सुरू आहे...");
     try {
+      if (Capacitor.isNativePlatform()) {
+      const res = await FirebaseAuthentication.signInWithGoogle();
+      const idToken = res.credential?.idToken;
+      if (!idToken) throw new Error('Google ID token मिळाला नाही.');
+      const cred = (window as any).firebase.auth.GoogleAuthProvider.credential(idToken);
+      await auth.signInWithCredential(cred);
+    } else {
       const provider = new (window as any).firebase.auth.GoogleAuthProvider();
       await auth.signInWithPopup(provider);
+    }
     } catch (err: any) { setAuthMsg(err?.message || "Google Sign-In अयशस्वी."); }
   });
 
