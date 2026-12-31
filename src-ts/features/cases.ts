@@ -10,6 +10,7 @@ import {documentGroups,roles,type IndexedFile} from "./case-intake.js";
 import { openStatutoryBooksWorkspace } from "./books.js";
 import { openQuickFeesModal, openDupWrongModal, openSmartMergeModal, openCaseReceiptsAndBillModal, openSettlementPlanModal, openBulkMissingEditModal, openCasesProHub } from "./cases-pro.js";
 import { getState, isDemoSandboxActive } from "../core/store.js";
+import { sharedCaseSearchIndex } from "../core/search-index.js";
 import { formatPaiseInr, getIstTodayIso, paiseToRupees, toPaise } from "../core/ledger-v16.js";
 import {
 CASE_TYPE_LABELS, CASE_STAGES, recoverableExpenses, type CaseTypeCode, type CourtCase, type CaseUpsertPlan,
@@ -113,6 +114,8 @@ function getFilteredCases(): CourtCase[] {
 const key = `${casesFilter}|${casesSort}|${casesSearch}`;
 if (_filtRef === casesCache && _filtKey === key) return _filtOut;
 const q = casesSearch.trim().toLowerCase();
+let indexedHits: Set<string> | null = null;
+if (q) { sharedCaseSearchIndex.ensureBuilt(casesCache); indexedHits = sharedCaseSearchIndex.searchIds(q); }
 const matched = casesCache.filter((c) => {
 if (casesFilter === "userClosed") { if (!c.userClosed) return false; }
 else if (c.userClosed) return false;
@@ -130,6 +133,7 @@ const d = diffDaysFromToday(c.nextHearingDate || "");
 if (d === null || d < 0 || d > 7) return false;
 }
 if (!q) return true;
+if (indexedHits) return indexedHits.has(c.id);
 return getCaseSearchHaystack(c).includes(q);
 });
 let out: CourtCase[];
@@ -2190,7 +2194,7 @@ casesSort = "date";
 }
 let _licSyncedUid = "";
 export function resetWorkspaceSession(){
-  closeCourtCasesWorkspace(); resetLicenseSession(); _licSyncedUid="";
+  closeCourtCasesWorkspace(); resetLicenseSession(); sharedCaseSearchIndex.clear(); _licSyncedUid="";
 }
 async function refreshWorkspace(redraw = true, initial?:CourtCase[]): Promise<void> {
 if (workspaceUid && _licSyncedUid !== workspaceUid) { _licSyncedUid = workspaceUid; const session=getState().user; void syncLicensesFromCloud(workspaceUid).then(() => { if(session===getState().user && workspaceUid && document.getElementById("courtCasesWorkspace"))renderWorkspaceDom(false); }); }
@@ -2394,10 +2398,14 @@ const next = document.getElementById("ccSearchInp") as HTMLInputElement | null;
 if (next) { next.focus(); next.setSelectionRange(pos, pos); }
 }, 150);
 });
-shell.querySelector("#ccLoadMoreBtn")?.addEventListener("click", () => {
-casesVisibleLimit += 50;
-renderWorkspaceDom(false);
-});
+const loadMoreBtn = shell.querySelector("#ccLoadMoreBtn") as HTMLElement | null;
+loadMoreBtn?.addEventListener("click", () => { casesVisibleLimit += 50; renderWorkspaceDom(false); });
+if (loadMoreBtn && typeof IntersectionObserver === "function") {
+  const io = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) { io.disconnect(); casesVisibleLimit += 50; renderWorkspaceDom(false); }
+  }, { rootMargin: "280px" });
+  io.observe(loadMoreBtn);
+}
 shell.querySelector("#ccSearchClr")?.addEventListener("click", () => {
 casesSearch = "";
 casesVisibleLimit = 40;

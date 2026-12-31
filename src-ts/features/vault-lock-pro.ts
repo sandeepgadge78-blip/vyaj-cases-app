@@ -1,4 +1,5 @@
 import { db } from "../core/firebase.js";
+import { getWebCrypto } from "../core/wasm-engine.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
 
 export type VaultModuleKey = "license" | "vasuli" | "books" | "decree" | "docs";
@@ -55,17 +56,26 @@ function randSalt(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  try {
-    if (typeof crypto !== "undefined" && crypto.subtle) {
-      const buf = new TextEncoder().encode(input);
-      const hash = await crypto.subtle.digest("SHA-256", buf);
-      return Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, "0")).join("");
-    }
-  } catch { /* fallback */ }
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) { h ^= input.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return ("00000000" + (h >>> 0).toString(16)).slice(-8);
+const VAULT_PBKDF2_ITER = 150000, VAULT_PBKDF2_PREFIX = "pbkdf2$150000$";
+function constantTimeEqual(a: string, b: string): boolean { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; }
+async function legacySha256Hex(input: string): Promise<string> { const wc = await getWebCrypto(); const h = await wc.subtle.digest("SHA-256", new TextEncoder().encode(input)); return Array.from(new Uint8Array(h)).map((b) => b.toString(16).padStart(2, "0")).join(""); }
+export async function hashVaultSecret(salt: string, secret: string): Promise<string> {
+  const wc = await getWebCrypto();
+  const km = await wc.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
+  const bits = await wc.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(salt) as BufferSource, iterations: VAULT_PBKDF2_ITER, hash: "SHA-256" }, km, 256);
+  return `${VAULT_PBKDF2_PREFIX}${Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
+export async function verifyVaultSecret(salt: string, secret: string, storedHash: string): Promise<{ ok: boolean; needsUpgrade: boolean }> {
+  if (!storedHash) return { ok: false, needsUpgrade: false };
+  if (storedHash.startsWith("pbkdf2$")) {
+    const iter = Number(storedHash.split("$")[1] || VAULT_PBKDF2_ITER);
+    const wc = await getWebCrypto();
+    const km = await wc.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveBits"]);
+    const bits = await wc.subtle.deriveBits({ name: "PBKDF2", salt: new TextEncoder().encode(salt) as BufferSource, iterations: iter, hash: "SHA-256" }, km, 256);
+    const comp = `pbkdf2$${iter}$${Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+    return { ok: constantTimeEqual(comp, storedHash), needsUpgrade: iter < VAULT_PBKDF2_ITER };
+  }
+  return { ok: constantTimeEqual(await legacySha256Hex(`${salt}:${secret}`), storedHash), needsUpgrade: true };
 }
 
 function normAnswer(s: string): string {
@@ -188,7 +198,7 @@ export function openVaultUnlockModal(uid: string, reasonLabel: string, onSuccess
     <button type="button" class="primary" id="vuUnlockBtn" style="width:100%;padding:11px;font-weight:800">🔓 अनलॉक करा</button>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
       <button type="button" class="xs" id="vuForgotBtn" style="background:transparent;border:none;color:#60a5fa;text-decoration:underline">🔑 पासवर्ड बदला / विसरलात?</button>
-      <span style="font-size:.7rem;color:#94a3b8">SHA-256 Encrypted</span>
+      <span style="font-size:.7rem;color:#94a3b8">PBKDF2-SHA256 (150k)</span>
     </div>
   `);
   const pinInp = card.querySelector("#vuPinInp") as HTMLInputElement;
@@ -201,8 +211,9 @@ export function openVaultUnlockModal(uid: string, reasonLabel: string, onSuccess
     if (now < _cooldownUntil) { errEl.textContent = `⏳ खूप चुकीचे प्रयत्न! ${Math.ceil((_cooldownUntil - now) / 1000)} सेकंद थांबा.`; return; }
     const raw = (pinInp?.value || "").trim();
     if (!raw) { errEl.textContent = "कृपया पासवर्ड टाका."; return; }
-    const hash = await sha256Hex(`${cfg.pinSalt}:${raw}`);
-    if (hash === cfg.pinHash) {
+    const check = await verifyVaultSecret(cfg.pinSalt, raw, cfg.pinHash);
+    if (check.ok) {
+      if (check.needsUpgrade) void hashVaultSecret(cfg.pinSalt, raw).then((u) => saveVaultLockConfig(uid, { ...cfg, pinHash: u })).catch(() => {});
       markUnlocked(); closeModal("vaultUnlockModal"); showToast("🔓 Vault अनलॉक झाले!", "ok"); await onSuccess();
     } else {
       _failedTries++; void logIntruderAttempt(uid, reasonLabel);
@@ -238,15 +249,15 @@ export function openSecurityQuestionResetModal(uid: string, mode: "change_pin" |
   card.querySelector("#vsqSaveBtn")?.addEventListener("click", async () => {
     const ans = normAnswer((card.querySelector("#vsqAnsInp") as HTMLInputElement)?.value || "");
     if (!ans) { errEl.textContent = "कृपया गुप्त प्रश्नाचं उत्तर टाका."; return; }
-    const ansHash = await sha256Hex(`${cfg.secAnswerSalt}:${ans}`);
-    if (ansHash !== cfg.secAnswerHash) { void logIntruderAttempt(uid, "Security Question Failed"); errEl.textContent = "❌ उत्तर चुकलं आहे! अचूक उत्तर दिल्याशिवाय बदल करता येणार नाही."; return; }
+    const ansCheck = await verifyVaultSecret(cfg.secAnswerSalt, ans, cfg.secAnswerHash);
+    if (!ansCheck.ok) { void logIntruderAttempt(uid, "Security Question Failed"); errEl.textContent = "❌ उत्तर चुकलं आहे! अचूक उत्तर दिल्याशिवाय बदल करता येणार नाही."; return; }
     if (mode === "disable_lock") { await saveVaultLockConfig(uid, { ...cfg, enabled: false }); closeModal("vaultSecQModal"); showToast("🔓 Super Ultra Vault Lock बंद केले.", "ok"); return; }
     const p1 = ((card.querySelector("#vsqNewPin") as HTMLInputElement)?.value || "").trim();
     const p2 = ((card.querySelector("#vsqNewPin2") as HTMLInputElement)?.value || "").trim();
     if (p1.length < 4) { errEl.textContent = "पासवर्ड किमान ४ अक्षरे/अंकांचा असावा."; return; }
     if (p1 !== p2) { errEl.textContent = "दोन्ही पासवर्ड जुळत नाहीत."; return; }
     const newSalt = randSalt();
-    await saveVaultLockConfig(uid, { ...cfg, pinSalt: newSalt, pinHash: await sha256Hex(`${newSalt}:${p1}`), enabled: true });
+    await saveVaultLockConfig(uid, { ...cfg, pinSalt: newSalt, pinHash: await hashVaultSecret(newSalt, p1), enabled: true });
     markUnlocked(); closeModal("vaultSecQModal"); showToast("✅ नवीन पासवर्ड सुरक्षितपणे बदलला गेला!", "ok");
   });
 }
@@ -295,7 +306,7 @@ export async function openVaultSecuritySettingsModal(uid: string): Promise<void>
       card.querySelectorAll("[data-vs-mod]").forEach((el) => { const inp = el as HTMLInputElement; mods[inp.getAttribute("data-vs-mod") as VaultModuleKey] = inp.checked; });
       const pinSalt = randSalt(), secAnswerSalt = randSalt();
       await saveVaultLockConfig(uid, {
-        enabled: true, pinSalt, pinHash: await sha256Hex(`${pinSalt}:${p1}`), secQuestion: q, secAnswerSalt, secAnswerHash: await sha256Hex(`${secAnswerSalt}:${ans}`),
+        enabled: true, pinSalt, pinHash: await hashVaultSecret(pinSalt, p1), secQuestion: q, secAnswerSalt, secAnswerHash: await hashVaultSecret(secAnswerSalt, ans),
         autoLockMinutes: 5, stealthPrivacy: Boolean((card.querySelector("#vsStealthChk") as HTMLInputElement)?.checked), lockedModules: mods, intruderLogs: cfg?.intruderLogs || [], updatedAt: new Date().toISOString()
       });
       markUnlocked(); closeModal("vaultSetupModal"); showToast("🛡️ Super Ultra Vault Lock यशस्वीरित्या चालू झाले!", "ok");

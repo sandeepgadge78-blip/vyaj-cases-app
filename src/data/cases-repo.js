@@ -4,7 +4,8 @@ import { getState, assertNotDemoSandbox } from "../core/store.js";
 import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image.js";
 import { db, getUserPaths } from "../core/firebase.js";
 import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
-import { sha256HexFast } from "../core/wasm-engine.js";
+import { sha256HexFast, getWebCrypto } from "../core/wasm-engine.js";
+import { saveCasesSnapshotToIdb, loadCasesFromIdb, upsertCaseInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
 export const CASE_TYPE_LABELS = {
     ni138: "चेक बाऊन्स (NI Act 138)",
     summary37: "Summary Suit (Order 37)",
@@ -149,6 +150,9 @@ export async function listCourtCases(uid) {
                 return cached.sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
             }
             catch {
+                const idbRows = await loadCasesFromIdb(uid);
+                if (idbRows.length > 0 && getState().user === owner)
+                    return idbRows.sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
                 throw serverErr;
             }
         }
@@ -156,9 +160,9 @@ export async function listCourtCases(uid) {
             localStorage.removeItem("vyaj_court_cases_v1_" + uid);
         }
         catch { }
-        return rows.sort((a, b) => a.status !== b.status
-            ? (a.status === "active" ? -1 : 1)
-            : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
+        const sorted = rows.sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
+        void saveCasesSnapshotToIdb(uid, sorted);
+        return sorted;
     })();
     casesInFlight = { uid, promise: run };
     try {
@@ -169,12 +173,35 @@ export async function listCourtCases(uid) {
             casesInFlight = null;
     }
 }
+export async function listCourtCasesDelta(uid, existing) {
+    const owner = getState().user, meta = await getLastSyncMeta(uid), base = existing && existing.length ? existing : await loadCasesFromIdb(uid);
+    if (!meta?.lastSyncIso || !base.length) {
+        const full = await listCourtCases(uid);
+        return { cases: full, deltaCount: full.length, usedDelta: false };
+    }
+    try {
+        const snap = await caseCollection(uid).where("updatedAt", ">", meta.lastSyncIso).get({ source: "server" });
+        if (getState().user !== owner)
+            throw new Error("खाते बदलले आहे.");
+        const changed = snap.docs.map((doc) => normalizeCaseRecord({ ...doc.data(), id: doc.id }, doc.id));
+        if (!changed.length)
+            return { cases: base, deltaCount: 0, usedDelta: true };
+        const merged = mergeDeltaCases(base, changed);
+        void saveCasesSnapshotToIdb(uid, merged);
+        return { cases: merged, deltaCount: changed.length, usedDelta: true };
+    }
+    catch {
+        const full = await listCourtCases(uid);
+        return { cases: full, deltaCount: full.length, usedDelta: false };
+    }
+}
 export async function saveCourtCase(uid, item, opts) {
     const col = caseCollection(uid);
     const ref = item.id ? col.doc(segment(item.id)) : col.doc();
     const now = new Date().toISOString();
+    const wc = await getWebCrypto();
     const clean = normalizeCaseRecord({
-        ...item, id: ref.id, caseAuditId: crypto.randomUUID(), caseRevision: (item.caseRevision || 0) + 1,
+        ...item, id: ref.id, caseAuditId: wc.randomUUID(), caseRevision: (item.caseRevision || 0) + 1,
         createdAt: item.createdAt || now, updatedAt: now
     }, ref.id);
     delete clean.legacyBase;
@@ -221,6 +248,7 @@ export async function saveCourtCase(uid, item, opts) {
         writeAtomicAuditLog(tx, uid, snap.exists ? "CASE_UPDATED" : "CASE_CREATED", ref.id + " v" + clean.caseRevision, "", clean.caseAuditId);
     });
     caseCollection(uid);
+    void upsertCaseInIdb(uid, clean);
     return clean;
 }
 export async function deleteCourtCase(uid, item) {
@@ -246,6 +274,7 @@ export async function deleteCourtCase(uid, item) {
         tx.delete(ref);
         writeAtomicAuditLog(tx, uid, "CASE_DELETED", ref.id);
     });
+    void deleteCaseFromIdb(uid, ref.id);
 }
 export async function saveCourtCaseDocBlob(uid, caseId, docId, dataUrl, mimeType) {
     const ref = caseCollection(uid).doc(segment(caseId)).collection("docs").doc(segment(docId));

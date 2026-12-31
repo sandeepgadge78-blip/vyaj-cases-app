@@ -10,6 +10,7 @@ import { documentGroups, roles } from "./case-intake.js";
 import { openStatutoryBooksWorkspace } from "./books.js";
 import { openQuickFeesModal, openDupWrongModal, openSmartMergeModal, openCaseReceiptsAndBillModal, openSettlementPlanModal, openBulkMissingEditModal, openCasesProHub } from "./cases-pro.js";
 import { getState, isDemoSandboxActive } from "../core/store.js";
+import { sharedCaseSearchIndex } from "../core/search-index.js";
 import { formatPaiseInr, getIstTodayIso, paiseToRupees, toPaise } from "../core/ledger-v16.js";
 import { CASE_TYPE_LABELS, CASE_STAGES, recoverableExpenses, listCourtCases, saveCourtCase, deleteCourtCase, diffDaysFromToday, computeNi138Deadlines, parseUploadedCaseFile, parseRawCaseText, buildCaseUpsertPlan, computeCasesPortfolioTotals, loadEcourtsLiveConfig, saveEcourtsLiveConfig, testEcourtsLiveProxy, syncSingleCaseLiveFromEcourts, computeCourtInterestPaise, computeMaharashtraSec43RefundPaise, parseAdvancedCourtPdfFile, COURT_DOC_SLOTS, saveCourtCaseDocBlob, loadCourtCaseDocBlob, discardStagedPages, computeDarkhastAlert, computeCpcSec60AttachablePaise, isCompleteCaseNo, sanitizeJudgeName, computeCaseSha256, buildCaseEvidenceChecks, answerCasePdfQuestion, findDuplicateActiveCaseGroups, reviewDuplicateGroups, setDuplicateLink, mergeCourtCasePair, getVerifiedDupSet, markDupGroupVerified, isCaseClosedOrWithdrawn, isCaseWithdrawn, getCaseRecoveryAmt, getEffectivePrincipal, getCaseFees, getMissingCaseFields, getPdfSummaryFields } from "../data/cases-repo.js";
 import { esc, fmtDateShort, cleanMobile, showToast, triggerCall, openWhatsApp, openModal, closeModal, openConfirmDialog, printPureWhiteA4 } from "../ui/dom-utils.js";
@@ -111,6 +112,11 @@ function getFilteredCases() {
     if (_filtRef === casesCache && _filtKey === key)
         return _filtOut;
     const q = casesSearch.trim().toLowerCase();
+    let indexedHits = null;
+    if (q) {
+        sharedCaseSearchIndex.ensureBuilt(casesCache);
+        indexedHits = sharedCaseSearchIndex.searchIds(q);
+    }
     const matched = casesCache.filter((c) => {
         if (casesFilter === "userClosed") {
             if (!c.userClosed)
@@ -143,6 +149,8 @@ function getFilteredCases() {
         }
         if (!q)
             return true;
+        if (indexedHits)
+            return indexedHits.has(c.id);
         return getCaseSearchHaystack(c).includes(q);
     });
     let out;
@@ -2562,6 +2570,7 @@ let _licSyncedUid = "";
 export function resetWorkspaceSession() {
     closeCourtCasesWorkspace();
     resetLicenseSession();
+    sharedCaseSearchIndex.clear();
     _licSyncedUid = "";
 }
 async function refreshWorkspace(redraw = true, initial) {
@@ -2865,10 +2874,18 @@ ${!selectedCase ? `
                 }
             }, 150);
         });
-        shell.querySelector("#ccLoadMoreBtn")?.addEventListener("click", () => {
-            casesVisibleLimit += 50;
-            renderWorkspaceDom(false);
-        });
+        const loadMoreBtn = shell.querySelector("#ccLoadMoreBtn");
+        loadMoreBtn?.addEventListener("click", () => { casesVisibleLimit += 50; renderWorkspaceDom(false); });
+        if (loadMoreBtn && typeof IntersectionObserver === "function") {
+            const io = new IntersectionObserver((entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                    io.disconnect();
+                    casesVisibleLimit += 50;
+                    renderWorkspaceDom(false);
+                }
+            }, { rootMargin: "280px" });
+            io.observe(loadMoreBtn);
+        }
         shell.querySelector("#ccSearchClr")?.addEventListener("click", () => {
             casesSearch = "";
             casesVisibleLimit = 40;
