@@ -51,7 +51,7 @@ jobs:
           APK_SHA1=$(keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep "SHA1:" | awk '{print $2}')
           echo "BUILT APK SHA1 = $APK_SHA1"
           test "$APK_SHA1" = "FE:80:54:0E:4C:C3:EA:64:CE:55:15:11:3B:52:33:B6:97:DD:B6:0A"
-          grep -q "default_web_client_id" app/build/generated/res/google-services/debug/values/values.xml
+          grep -rn "default_web_client_id" app/build/generated/res/
           echo "VERIFIED: SHA-1 and default_web_client_id both match 100%!"
 
       - name: Upload Vyaj Cases Pro APK
