@@ -51,3 +51,12 @@ if (__eV('android/variables.gradle')) {
     __wV('android/variables.gradle', __vc);
   }
 }
+
+import { readFileSync as __rBG, writeFileSync as __wBG, existsSync as __eBG } from 'node:fs';
+if (__eBG('android/app/build.gradle')) {
+  let __bg = __rBG('android/app/build.gradle', 'utf8');
+  if (!__bg.includes('vyaj-debug.keystore')) {
+    __bg = __bg.replace(/android\s*\{/, 'android {\n    signingConfigs {\n        debug {\n            storeFile file("vyaj-debug.keystore")\n            storePassword "android"\n            keyAlias "androiddebugkey"\n            keyPassword "android"\n        }\n    }');
+    __wBG('android/app/build.gradle', __bg);
+  }
+}

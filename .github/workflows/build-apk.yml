@@ -36,20 +36,23 @@ jobs:
         run: |
           rm -rf android
           npx cap add android
+          mkdir -p ~/.android android/app
+          cp android-native/google-services.json android/app/google-services.json
+          printf '%s' "${{ secrets.ANDROID_KEYSTORE_B64 }}" | tr -d ' \r\n\t' | base64 -d > android/app/vyaj-debug.keystore
+          cp android/app/vyaj-debug.keystore ~/.android/debug.keystore
           node scripts/setup-android-native.mjs
           npx cap sync android
 
-      - name: Restore Keystore & google-services.json
-        run: |
-          mkdir -p ~/.android android/app
-          if [ -n "${{ secrets.ANDROID_KEYSTORE_B64 }}" ]; then printf '%s' "${{ secrets.ANDROID_KEYSTORE_B64 }}" | tr -d ' \r\n\t' | base64 -d > ~/.android/debug.keystore; fi
-          if [ -f android-native/google-services.json ]; then cp android-native/google-services.json android/app/google-services.json; fi
-
-      - name: Build Android APK
+      - name: Build & Verify Android APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
+          APK_SHA1=$(keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk | grep "SHA1:" | awk '{print $2}')
+          echo "BUILT APK SHA1 = $APK_SHA1"
+          test "$APK_SHA1" = "FE:80:54:0E:4C:C3:EA:64:CE:55:15:11:3B:52:33:B6:97:DD:B6:0A"
+          grep -q "default_web_client_id" app/build/generated/res/google-services/debug/values/values.xml
+          echo "VERIFIED: SHA-1 and default_web_client_id both match 100%!"
 
       - name: Upload Vyaj Cases Pro APK
         uses: actions/upload-artifact@v4
