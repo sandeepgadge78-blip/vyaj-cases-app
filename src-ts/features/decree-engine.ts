@@ -1,6 +1,7 @@
 import { renderProfileLetterheadHtml, getCachedMasterProfile } from "./master-profile.js";
 import type { CourtCase } from "../data/cases-repo.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
+import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 
 export type InterestCalcMode = "simple" | "compound_yearly";
 
@@ -42,10 +43,7 @@ export interface MonthlyProjectionRow {
 const fmtInr = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 const fmtInr2 = (n: number) => `₹${(Number(n) || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-export function getTodayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+export function getTodayIso(): string { return getIstTodayIso(); }
 
 export function fmtDmy(iso?: string): string {
   const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -62,24 +60,60 @@ export function computeDecreeBreakdown(inp: DecreeCalcInput): DecreeCalcResult {
   const days = Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs ? Math.floor((eMs - sMs) / 86400000) : 0;
   const years = Math.floor(days / 365), remAfterY = days % 365, months = Math.floor(remAfterY / 30), remDays = remAfterY % 30;
 
-  let interestTotal = 0;
-  if (principal > 0 && ratePct > 0 && days > 0) {
+  const pPaise = toPaise(principal), cPaise = toPaise(courtCosts), recPaise = toPaise(recovered);
+  const rBps = BigInt(Math.round(ratePct * 100));
+  let interestPaise = 0n;
+  if (pPaise > 0n && rBps > 0n && days > 0) {
     if (inp.mode === "compound_yearly") {
-      interestTotal = principal * (Math.pow(1 + ratePct / 100, days / 365) - 1);
+      const fullYears = Math.floor(days / 365), remD = BigInt(days % 365);
+      let balP = pPaise;
+      for (let y = 0; y < fullYears; y++) balP = (balP * (10000n + rBps) + 5000n) / 10000n;
+      if (remD > 0n) balP += (balP * rBps * remD + 1825000n) / 3650000n;
+      interestPaise = balP > pPaise ? balP - pPaise : 0n;
     } else {
-      const pPaise = BigInt(Math.round(principal * 100));
-      const rBps = BigInt(Math.round(ratePct * 100));
-      interestTotal = Number((pPaise * rBps * BigInt(days)) / 3650000n) / 100;
+      interestPaise = (pPaise * rBps * BigInt(days) + 1825000n) / 3650000n;
     }
   }
-  const yearlyInterest = (principal * ratePct) / 100;
-  const monthlyInterest = yearlyInterest / 12;
-  const dailyInterest = yearlyInterest / 365;
-  const grossTotal = principal + courtCosts + interestTotal;
-  const netBalance = Math.max(0, grossTotal - recovered);
+  const interestTotal = paiseToRupees(interestPaise);
+  const yearlyInterest = paiseToRupees((pPaise * rBps + 5000n) / 10000n);
+  const monthlyInterest = paiseToRupees((pPaise * rBps + 60000n) / 120000n);
+  const dailyInterest = paiseToRupees((pPaise * rBps + 1825000n) / 3650000n);
+  const grossPaise = pPaise + cPaise + interestPaise;
+  const grossTotal = paiseToRupees(grossPaise);
+  const netBalance = paiseToRupees(grossPaise > recPaise ? grossPaise - recPaise : 0n);
   return { days, years, months, remDays, principal, courtCosts, interestTotal, dailyInterest, monthlyInterest, yearlyInterest, grossTotal, recovered, netBalance };
 }
 
+export interface Order21Payment { date: string; amount: number; note?: string; }
+export interface Order21Row { date: string; days: number; accruedInterest: number; payment: number; towardInterest: number; towardPrincipal: number; closingInterestDue: number; closingPrincipal: number; note: string; }
+export function computeOrder21Rule1Schedule(params: { principal: number; courtCosts?: number; ratePct: number; startDate: string; asOfDate: string; payments: Order21Payment[]; }) {
+  let prinP = toPaise(Math.max(0, Number(params.principal) || 0)), intDueP = 0n, totalIntP = 0n, totalPaidP = 0n;
+  const costsP = toPaise(Math.max(0, Number(params.courtCosts) || 0)), rBps = BigInt(Math.round(Math.max(0, Number(params.ratePct) || 0) * 100));
+  const rows: Order21Row[] = [];
+  const parseUtc = (iso: string) => { const ms = Date.parse(`${String(iso || "").slice(0, 10)}T00:00:00Z`); return Number.isFinite(ms) ? ms : NaN; };
+  let cursorMs = parseUtc(params.startDate);
+  const endDate = String(params.asOfDate || getTodayIso()).slice(0, 10), endMs = parseUtc(endDate);
+  const accrue = (toMs: number) => {
+    if (!Number.isFinite(cursorMs) || !Number.isFinite(toMs) || toMs <= cursorMs) return { days: 0, accruedP: 0n };
+    const days = Math.floor((toMs - cursorMs) / 86400000);
+    const accruedP = (prinP > 0n && rBps > 0n && days > 0) ? (prinP * rBps * BigInt(days) + 1825000n) / 3650000n : 0n;
+    intDueP += accruedP; totalIntP += accruedP; cursorMs = toMs; return { days, accruedP };
+  };
+  for (const p of [...(params.payments || [])].filter((x) => x && Number(x.amount) > 0 && /^\d{4}-\d{2}-\d{2}/.test(String(x.date || ""))).sort((a, b) => a.date.localeCompare(b.date))) {
+    const pIso = p.date.slice(0, 10), pMs = parseUtc(pIso);
+    if (Number.isFinite(endMs) && Number.isFinite(pMs) && pMs > endMs) break;
+    const { days, accruedP } = accrue(pMs);
+    const payP = toPaise(p.amount); totalPaidP += payP;
+    const toIntP = payP <= intDueP ? payP : intDueP; intDueP -= toIntP;
+    const remP = payP - toIntP, toPrinP = remP <= prinP ? remP : prinP; prinP -= toPrinP;
+    rows.push({ date: pIso, days, accruedInterest: paiseToRupees(accruedP), payment: paiseToRupees(payP), towardInterest: paiseToRupees(toIntP), towardPrincipal: paiseToRupees(toPrinP), closingInterestDue: paiseToRupees(intDueP), closingPrincipal: paiseToRupees(prinP), note: String(p.note || "Recovery") });
+  }
+  if (Number.isFinite(endMs) && Number.isFinite(cursorMs) && endMs > cursorMs) {
+    const { days, accruedP } = accrue(endMs);
+    rows.push({ date: endDate, days, accruedInterest: paiseToRupees(accruedP), payment: 0, towardInterest: 0, towardPrincipal: 0, closingInterestDue: paiseToRupees(intDueP), closingPrincipal: paiseToRupees(prinP), note: "As-of-date accrual" });
+  }
+  return { rows, totalInterestAccrued: paiseToRupees(totalIntP), totalPaid: paiseToRupees(totalPaidP), remainingInterest: paiseToRupees(intDueP), remainingPrincipal: paiseToRupees(prinP), courtCosts: paiseToRupees(costsP), netBalance: paiseToRupees(prinP + intDueP + costsP) };
+}
 export function buildMonthlyPayoffSchedule(openingBalance: number, principalForSimple: number, ratePct: number, monthlyPayment: number, startIso: string, maxMonths = 24, mode: InterestCalcMode = "simple"): { rows: MonthlyProjectionRow[]; monthsToClear: number | null; neverClears: boolean; totalFutureInterest: number } {
   const rows: MonthlyProjectionRow[] = [];
   let bal = Math.max(0, openingBalance);

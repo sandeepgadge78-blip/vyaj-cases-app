@@ -1,6 +1,7 @@
 import type { CourtCase } from "../data/cases-repo.js";
 import type { Borrower } from "../types/domain.js";
 import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
+import { getWebCrypto } from "../core/wasm-engine.js";
 type Fields = Record<string,string>;
 type Attachment = NonNullable<CourtCase["caseFiles"]>[number];
 export const roles=["Plaintiff","Defendant","Court","Other","Review"] as const;
@@ -624,11 +625,11 @@ const suggested=same.length===1?same[0]:candidates.length===1&&(!fields.caseNo||
 return {candidates,suggested};
 }
 export function compatible(c:Pick<CourtCase,"cnr">,f:Fields){return !c.cnr||!f.cnr||cnrKey(c.cnr)===cnrKey(f.cnr)}
-export const hash=async (data:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');
+export const hash=async (data:ArrayBuffer)=>{const wc=await getWebCrypto();return Array.from(new Uint8Array(await wc.subtle.digest('SHA-256',data)),x=>x.toString(16).padStart(2,'0')).join('');};
 export async function storeFile(file:Blob,write:(id:string,url:string)=>Promise<boolean>,staged:string[]){
 const chunk=450000;
 for(let offset=0;offset<file.size;offset+=chunk){
-const id=crypto.randomUUID(),bytes=new Uint8Array(await file.slice(offset,offset+chunk).arrayBuffer());
+const wc=await getWebCrypto();const id=wc.randomUUID(),bytes=new Uint8Array(await file.slice(offset,offset+chunk).arrayBuffer());
 let s='';
 for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));
 staged.push(id);

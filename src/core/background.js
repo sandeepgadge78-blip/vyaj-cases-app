@@ -1,22 +1,67 @@
-export async function processPixels(data, opts) {
-    if (typeof document !== "undefined" && typeof Worker !== "undefined" && data.length > 200000) {
-        let worker;
-        let timeout;
+const MAX_POOL_SIZE = 2, poolWorkers = [], idleWorkers = [], taskQueue = [];
+const workerTimers = new WeakMap();
+function dispatchNext() {
+    if (!taskQueue.length)
+        return;
+    let w = idleWorkers.pop();
+    if (!w && poolWorkers.length < MAX_POOL_SIZE) {
         try {
-            worker = new Worker(new URL("./pixels-worker.js", import.meta.url), { type: "module" });
-            return await new Promise((resolve, reject) => {
-                timeout = setTimeout(() => reject(Error("Image worker timed out")), 30000);
-                worker.onmessage = e => resolve(e.data);
-                worker.onerror = reject;
-                worker.postMessage({ data, opts });
-            });
+            w = new Worker(new URL("./pixels-worker.js", import.meta.url), { type: "module" });
+            poolWorkers.push(w);
         }
-        catch { }
-        finally {
-            clearTimeout(timeout);
-            worker?.terminate();
+        catch {
+            w = undefined;
         }
     }
+    if (!w)
+        return;
+    const task = taskQueue.shift(), worker = w;
+    const cleanup = () => { const t = workerTimers.get(worker); if (t) {
+        clearTimeout(t);
+        workerTimers.delete(worker);
+    } worker.onmessage = null; worker.onerror = null; };
+    workerTimers.set(worker, setTimeout(() => { cleanup(); const i = poolWorkers.indexOf(worker); if (i >= 0)
+        poolWorkers.splice(i, 1); try {
+        worker.terminate();
+    }
+    catch { } task.reject(new Error("Image worker timed out")); dispatchNext(); }, 30000));
+    worker.onmessage = (e) => { cleanup(); idleWorkers.push(worker); task.resolve(e.data); dispatchNext(); };
+    worker.onerror = (err) => { cleanup(); const i = poolWorkers.indexOf(worker); if (i >= 0)
+        poolWorkers.splice(i, 1); try {
+        worker.terminate();
+    }
+    catch { } task.reject(err); dispatchNext(); };
+    const buf = task.data.byteOffset === 0 && task.data.byteLength === task.data.buffer.byteLength ? task.data.buffer : task.data.slice().buffer;
+    const payload = new Uint8ClampedArray(buf);
+    worker.postMessage({ data: payload, opts: task.opts }, [payload.buffer]);
+}
+export function terminateImageWorkerPool() {
+    while (taskQueue.length)
+        taskQueue.shift()?.reject(new Error("Worker pool terminated"));
+    idleWorkers.length = 0;
+    while (poolWorkers.length) {
+        const w = poolWorkers.pop();
+        const t = workerTimers.get(w);
+        if (t) {
+            clearTimeout(t);
+            workerTimers.delete(w);
+        }
+        try {
+            w.terminate();
+        }
+        catch { }
+    }
+}
+export async function processPixels(data, opts) {
+    if (typeof document !== "undefined" && typeof Worker !== "undefined" && data.length > 200000) {
+        try {
+            return await new Promise((resolve, reject) => { taskQueue.push({ data, opts, resolve, reject }); dispatchNext(); });
+        }
+        catch { }
+    }
+    return processPixelsSync(data, opts);
+}
+export function processPixelsSync(data, opts) {
     const len = data.length;
     const w = opts?.width || 0;
     const h = opts?.height || 0;

@@ -1,7 +1,7 @@
 // Vyaj Cases Pro v2.1 - AES-256-GCM Encrypted Backup Vault (3 Restore Modes, Fast/Full, Profile) & 30-Day Recycle Bin
 import { db, Timestamp, getUserPaths } from "../core/firebase.js";
 import { getState } from "../core/store.js";
-import { sha256HexFast } from "../core/wasm-engine.js";
+import { sha256HexFast, getWebCrypto } from "../core/wasm-engine.js";
 import {restoreFile} from "./case-intake.js";
 import { attachmentIds, listCourtCases } from "../data/cases-repo.js";
 import { stableJson, writeAtomicAuditLog } from "../data/account-image.js";
@@ -40,8 +40,9 @@ function buildV17Aad(iter: number, encoding: string, sha256: string): Uint8Array
 }
 
 async function deriveAesKey(passkey: string, saltBytes: Uint8Array, iterations: number): Promise<CryptoKey> {
-  const km = await crypto.subtle.importKey("raw", new TextEncoder().encode(passkey), "PBKDF2", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey(
+  const wc = await getWebCrypto();
+  const km = await wc.subtle.importKey("raw", new TextEncoder().encode(passkey), "PBKDF2", false, ["deriveKey"]);
+  return wc.subtle.deriveKey(
     { name: "PBKDF2", salt: saltBytes as BufferSource, iterations, hash: "SHA-256" },
     km,
     { name: "AES-GCM", length: 256 },
@@ -65,11 +66,12 @@ export async function encryptCasesBackup(obj: unknown, passkey: string): Promise
       if (gz.length > 0 && gz.length < rawBytes.length) { packedBytes = gz; encoding = "gzip"; }
     } catch {}
   }
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const wc = await getWebCrypto();
+  const salt = wc.getRandomValues(new Uint8Array(16));
+  const iv = wc.getRandomValues(new Uint8Array(12));
   const key = await deriveAesKey(passkey.trim(), salt, PBKDF2_ITER_V17);
   const aad = buildV17Aad(PBKDF2_ITER_V17, encoding, sha256);
-  const cipherBuf = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad as BufferSource }, key, packedBytes as BufferSource);
+  const cipherBuf = await wc.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad as BufferSource }, key, packedBytes as BufferSource);
   return {
     sha256,
     jsonString: JSON.stringify({
@@ -98,7 +100,8 @@ export async function decryptVyajBackup(parsed: any, passkey: string): Promise<a
     : { name: "AES-GCM", iv };
   let plainBuf: ArrayBuffer;
   try {
-    plainBuf = await crypto.subtle.decrypt(params, key, base64ToUint8(parsed.data) as BufferSource);
+    const wc = await getWebCrypto();
+    plainBuf = await wc.subtle.decrypt(params, key, base64ToUint8(parsed.data) as BufferSource);
   } catch {
     throw new Error("चुकीची Passkey किंवा खराब झालेली बॅकअप फाइल.");
   }

@@ -42,14 +42,15 @@ let selIds = new Set<string>(), casesRef: CourtCase[] = [], rowsCache: BookCusto
 let searchTimer: number | null = null;
 
 const on = (e: Element | null, f: () => void) => e?.addEventListener("click", f);
-const jGet = <T>(k: string, fb: T): T => { try { const r = localStorage.getItem(k); return r ? JSON.parse(r) as T : fb; } catch { return fb; } };
-const jSet = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { return; } };
+const uidKey = (k: string): string => { const uid = getState().user?.uid; return uid ? `${k}_${uid}` : k; };
+const jGet = <T>(k: string, fb: T): T => { try { const sk = uidKey(k); const r = localStorage.getItem(sk) ?? (sk !== k ? localStorage.getItem(k) : null); return r ? JSON.parse(r) as T : fb; } catch { return fb; } };
+const jSet = (k: string, v: unknown) => { try { localStorage.setItem(uidKey(k), JSON.stringify(v)); } catch { return; } };
 const normLic = (s?: string) => matchSavedLicenseCanonical(String(s || "").normalize("NFKC").replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\s*-\s*/g, "-").replace(/\s+/g, " ").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").trim().toUpperCase().replace(/^(?:RBI|REB|R8E|R8I|RBE)-(\d+)$/, "RBE-$1"));
 const licKey = (r: { licenseNo?: string }) => normLic(r.licenseNo) || NO_LIC;
 const licLbl = (k: string) => (k === NO_LIC ? "परवाना नाही" : k);
 const dmy = (s: string) => { const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : s || ""; };
 const inr = (n: number) => Math.round(Number(n) || 0).toLocaleString("en-IN");
-const toPaise = (n: number) => Math.round(Math.max(0, Number(n) || 0) * 100);
+const toPaise = (n: number) => Number(toPaiseBig(Math.max(0, Number(n) || 0)));
 const rsPFromPaise = (p: number): [string, string] => { const v = Math.max(0, Math.round(p)); return [Math.floor(v / 100).toLocaleString("en-IN"), String(v % 100).padStart(2, "0")]; };
 const rsP = (n: number): [string, string] => rsPFromPaise(toPaise(n));
 const daysBetween = (a: string, b: string) => { if (!a || !b) return 0; const t1 = new Date(`${a}T00:00:00`).getTime(), t2 = new Date(`${b}T00:00:00`).getTime(); return (Number.isNaN(t1) || Number.isNaN(t2)) ? 0 : Math.max(0, Math.round((t2 - t1) / 86400000)); };

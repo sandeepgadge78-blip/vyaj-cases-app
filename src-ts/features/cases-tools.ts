@@ -125,13 +125,13 @@ const expP = recoverableExpenses(c);
 const recP = toPaise(c.recoveredTotal || 0);
 const netP = res.totalPaise + expP > recP ? res.totalPaise + expP - recP : 0n;
 if (out) out.innerHTML = `<div>कालावधी: <strong>${res.days} दिवस</strong> • व्याज (BigInt): <strong class="warn-text">${esc(formatPaiseInr(res.interestPaise))}</strong></div><div>एकूण (मुद्दल + व्याज + खर्च - वसुली): <strong class="err">${esc(formatPaiseInr(netP))}</strong></div>`;
-return { p, r, s, e, w, res, netP };
+return { p, r, s, e, w, res, expP, netP };
 };
 run();
 card.querySelector("#ctdCalcBtn")?.addEventListener("click", run);
 card.querySelector("#ctdPrintBtn")?.addEventListener("click", () => {
 const d = run();
-printPureWhiteA4(`<h2>${esc(c.borrowerName)}</h2><p>Case: ${esc(c.caseNo || "Pending")} | Court: ${esc(c.courtName || "-")}</p><table border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse"><tr><td>Principal</td><td>${esc(formatPaiseInr(toPaise(d.p)))}</td></tr><tr><td>Period (${d.s} to ${d.e})</td><td>${d.res.days} days @ ${d.w ? "0% (Waived)" : `${d.r}% p.a.`}</td></tr><tr><td>Interest (BigInt Paise)</td><td>${esc(formatPaiseInr(d.res.interestPaise))}</td></tr><tr><td>Court/Advocate Expenses</td><td>${esc(formatPaiseInr(toPaise(c.expensesTotal || 0)))}</td></tr><tr><td>Total Recovery</td><td>${esc(formatPaiseInr(toPaise(c.recoveredTotal || 0)))}</td></tr><tr><td><strong>Net Receivable</strong></td><td><strong>${esc(formatPaiseInr(d.netP))}</strong></td></tr></table>`);
+printPureWhiteA4(`<h2>${esc(c.borrowerName)}</h2><p>Case: ${esc(c.caseNo || "Pending")} | Court: ${esc(c.courtName || "-")}</p><table border="1" cellspacing="0" cellpadding="6" style="width:100%;border-collapse:collapse"><tr><td>Principal</td><td>${esc(formatPaiseInr(toPaise(d.p)))}</td></tr><tr><td>Period (${d.s} to ${d.e})</td><td>${d.res.days} days @ ${d.w ? "0% (Waived)" : `${d.r}% p.a.`}</td></tr><tr><td>Interest (BigInt Paise)</td><td>${esc(formatPaiseInr(d.res.interestPaise))}</td></tr><tr><td>Court/Advocate Expenses (Recoverable)</td><td>${esc(formatPaiseInr(d.expP))}</td></tr><tr><td>Total Recovery</td><td>${esc(formatPaiseInr(toPaise(c.recoveredTotal || 0)))}</td></tr><tr><td><strong>Net Receivable</strong></td><td><strong>${esc(formatPaiseInr(d.netP))}</strong></td></tr></table>`);
 });
 }
 });

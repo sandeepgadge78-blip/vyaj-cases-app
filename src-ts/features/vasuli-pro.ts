@@ -1,7 +1,7 @@
 // Vasuli Pro v2.3.0: Case Close/Re-Open, Monthly Salary Attachment Ledger (Court Deposited vs Withdrawn),
 // Full & Final Settlement, Court Withdrawal Ready List, PDF Receipts, CPC Sec 60(1)(i) Calculator,
 // Monthly & Employer Recovery Report, and WhatsApp Statement
-import {toPaise,paiseToRupees} from "../core/ledger-v16.js";
+import {getIstTodayIso,toPaise,paiseToRupees} from "../core/ledger-v16.js";
 import type { CourtCase, SalaryReceiptEntry, FullSettlementRecord } from "../data/cases-repo.js";
 
 function esc(v: unknown): string {
@@ -17,14 +17,8 @@ function inr(n: number): string {
   return "₹" + num.toLocaleString("en-IN");
 }
 
-function curMonthYm(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+function curMonthYm(): string { return getIstTodayIso().slice(0, 7); }
+function todayIso(): string { return getIstTodayIso(); }
 
 function nextMonthYm(ym: string): string {
   const m = /^(\d{4})-(\d{2})$/.exec(ym || "");

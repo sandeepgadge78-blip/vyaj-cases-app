@@ -1,4 +1,5 @@
 import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
+import { getWebCrypto } from "../core/wasm-engine.js";
 export const roles = ["Plaintiff", "Defendant", "Court", "Other", "Review"];
 const standard = {
     "Plaint": "plaint", "Prayer": "plaint", "Verification": "auto_plaint_body", "Promissory note": "promissory_note",
@@ -776,11 +777,12 @@ export function matchCases(cases, { fields, cnrs }) {
     return { candidates, suggested };
 }
 export function compatible(c, f) { return !c.cnr || !f.cnr || cnrKey(c.cnr) === cnrKey(f.cnr); }
-export const hash = async (data) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), x => x.toString(16).padStart(2, '0')).join('');
+export const hash = async (data) => { const wc = await getWebCrypto(); return Array.from(new Uint8Array(await wc.subtle.digest('SHA-256', data)), x => x.toString(16).padStart(2, '0')).join(''); };
 export async function storeFile(file, write, staged) {
     const chunk = 450000;
     for (let offset = 0; offset < file.size; offset += chunk) {
-        const id = crypto.randomUUID(), bytes = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
+        const wc = await getWebCrypto();
+        const id = wc.randomUUID(), bytes = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
         let s = '';
         for (let i = 0; i < bytes.length; i += 8192)
             s += String.fromCharCode(...bytes.subarray(i, i + 8192));

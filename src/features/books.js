@@ -11,15 +11,17 @@ let tab = "balance", mode = "color", qStr = "", dFrom = "", dTo = "", licFilter 
 let selIds = new Set(), casesRef = [], rowsCache = null;
 let searchTimer = null;
 const on = (e, f) => e?.addEventListener("click", f);
+const uidKey = (k) => { const uid = getState().user?.uid; return uid ? `${k}_${uid}` : k; };
 const jGet = (k, fb) => { try {
-    const r = localStorage.getItem(k);
+    const sk = uidKey(k);
+    const r = localStorage.getItem(sk) ?? (sk !== k ? localStorage.getItem(k) : null);
     return r ? JSON.parse(r) : fb;
 }
 catch {
     return fb;
 } };
 const jSet = (k, v) => { try {
-    localStorage.setItem(k, JSON.stringify(v));
+    localStorage.setItem(uidKey(k), JSON.stringify(v));
 }
 catch {
     return;
@@ -29,7 +31,7 @@ const licKey = (r) => normLic(r.licenseNo) || NO_LIC;
 const licLbl = (k) => (k === NO_LIC ? "परवाना नाही" : k);
 const dmy = (s) => { const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}-${m[2]}-${m[1]}` : s || ""; };
 const inr = (n) => Math.round(Number(n) || 0).toLocaleString("en-IN");
-const toPaise = (n) => Math.round(Math.max(0, Number(n) || 0) * 100);
+const toPaise = (n) => Number(toPaiseBig(Math.max(0, Number(n) || 0)));
 const rsPFromPaise = (p) => { const v = Math.max(0, Math.round(p)); return [Math.floor(v / 100).toLocaleString("en-IN"), String(v % 100).padStart(2, "0")]; };
 const rsP = (n) => rsPFromPaise(toPaise(n));
 const daysBetween = (a, b) => { if (!a || !b)

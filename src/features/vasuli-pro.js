@@ -1,4 +1,4 @@
-import { toPaise, paiseToRupees } from "../core/ledger-v16.js";
+import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 function esc(v) {
     return String(v ?? "")
         .replace(/&/g, "&amp;")
@@ -10,13 +10,8 @@ function inr(n) {
     const num = Math.round(Number(n) || 0);
     return "₹" + num.toLocaleString("en-IN");
 }
-function curMonthYm() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-function todayIso() {
-    return new Date().toISOString().slice(0, 10);
-}
+function curMonthYm() { return getIstTodayIso().slice(0, 7); }
+function todayIso() { return getIstTodayIso(); }
 function nextMonthYm(ym) {
     const m = /^(\d{4})-(\d{2})$/.exec(ym || "");
     if (!m)

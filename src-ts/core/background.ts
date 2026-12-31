@@ -1,25 +1,40 @@
-// Smart PDF Pro v2.1 - Dual-Mode OCR Image Enhancement Engine
-export interface ProcessPixelsOpts {
-  width?: number;
-  height?: number;
-  deep?: boolean;
+// Smart PDF Pro v3.1 - Reusable Zero-Copy 2-Worker Pool
+export interface ProcessPixelsOpts { width?: number; height?: number; deep?: boolean; }
+interface PoolTask { data: Uint8ClampedArray; opts?: ProcessPixelsOpts; resolve: (o: Uint8ClampedArray) => void; reject: (e: unknown) => void; }
+const MAX_POOL_SIZE = 2, poolWorkers: Worker[] = [], idleWorkers: Worker[] = [], taskQueue: PoolTask[] = [];
+const workerTimers = new WeakMap<Worker, ReturnType<typeof setTimeout>>();
+
+function dispatchNext(): void {
+  if (!taskQueue.length) return;
+  let w = idleWorkers.pop();
+  if (!w && poolWorkers.length < MAX_POOL_SIZE) {
+    try { w = new Worker(new URL("./pixels-worker.js", import.meta.url), { type: "module" }); poolWorkers.push(w); } catch { w = undefined; }
+  }
+  if (!w) return;
+  const task = taskQueue.shift()!, worker = w;
+  const cleanup = () => { const t = workerTimers.get(worker); if (t) { clearTimeout(t); workerTimers.delete(worker); } worker.onmessage = null; worker.onerror = null; };
+  workerTimers.set(worker, setTimeout(() => { cleanup(); const i = poolWorkers.indexOf(worker); if (i >= 0) poolWorkers.splice(i, 1); try { worker.terminate(); } catch {} task.reject(new Error("Image worker timed out")); dispatchNext(); }, 30000));
+  worker.onmessage = (e: MessageEvent) => { cleanup(); idleWorkers.push(worker); task.resolve(e.data as Uint8ClampedArray); dispatchNext(); };
+  worker.onerror = (err) => { cleanup(); const i = poolWorkers.indexOf(worker); if (i >= 0) poolWorkers.splice(i, 1); try { worker.terminate(); } catch {} task.reject(err); dispatchNext(); };
+  const buf = task.data.byteOffset === 0 && task.data.byteLength === task.data.buffer.byteLength ? task.data.buffer : task.data.slice().buffer;
+  const payload = new Uint8ClampedArray(buf);
+  worker.postMessage({ data: payload, opts: task.opts }, [payload.buffer]);
+}
+
+export function terminateImageWorkerPool(): void {
+  while (taskQueue.length) taskQueue.shift()?.reject(new Error("Worker pool terminated"));
+  idleWorkers.length = 0;
+  while (poolWorkers.length) { const w = poolWorkers.pop()!; const t = workerTimers.get(w); if (t) { clearTimeout(t); workerTimers.delete(w); } try { w.terminate(); } catch {} }
 }
 
 export async function processPixels(data: Uint8ClampedArray, opts?: ProcessPixelsOpts): Promise<Uint8ClampedArray> {
-  if(typeof document!=="undefined" && typeof Worker!=="undefined" && data.length>200000){
-    let worker:Worker|undefined;
-    let timeout:ReturnType<typeof setTimeout>|undefined;
-    try {
-      worker=new Worker(new URL("./pixels-worker.js",import.meta.url),{type:"module"});
-      return await new Promise<Uint8ClampedArray>((resolve,reject)=>{
-        timeout=setTimeout(()=>reject(Error("Image worker timed out")),30000);
-        worker!.onmessage=e=>resolve(e.data);
-        worker!.onerror=reject;
-        worker!.postMessage({data,opts});
-      });
-    }catch{ /* fall back to local processing */ }
-    finally{clearTimeout(timeout);worker?.terminate();}
+  if (typeof document !== "undefined" && typeof Worker !== "undefined" && data.length > 200000) {
+    try { return await new Promise<Uint8ClampedArray>((resolve, reject) => { taskQueue.push({ data, opts, resolve, reject }); dispatchNext(); }); } catch { /* fallback */ }
   }
+  return processPixelsSync(data, opts);
+}
+
+export function processPixelsSync(data: Uint8ClampedArray, opts?: ProcessPixelsOpts): Uint8ClampedArray {
   const len = data.length;
   const w = opts?.width || 0;
   const h = opts?.height || 0;

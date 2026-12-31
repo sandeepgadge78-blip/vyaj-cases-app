@@ -6,7 +6,7 @@ import type { Borrower } from "../types/domain.js";
 import { getState, assertNotDemoSandbox } from "../core/store.js";
 import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image.js";
 import { db, getUserPaths } from "../core/firebase.js";
-import { getIstTodayIso, toPaise } from "../core/ledger-v16.js";
+import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 import { sha256HexFast } from "../core/wasm-engine.js";
 
 export type CaseTypeCode = "ni138" | "summary37" | "civil" | "execution" | "notice";
@@ -266,22 +266,30 @@ export async function listCourtCases(uid: string): Promise<CourtCase[]> {
     const rows: CourtCase[] = [];
     const size = 64;
     let cursor: unknown;
-    do {
-      caseCollection(uid);
-      if (getState().user !== owner) throw new Error("खाते बदलले आहे.");
-      const query = cursor ? col.startAfter(cursor) : col;
-      const page = await query.limit(size).get({ source: "server" });
-      caseCollection(uid);
-      if (getState().user !== owner || page.metadata?.fromCache) throw new Error("केस पुन्हा उघडा.");
-      for (const doc of page.docs) {
-        const raw = doc.data();
-        const item = normalizeCaseRecord({ ...raw, id: doc.id }, doc.id);
-        if (!raw.caseRevision) item.legacyBase = stableJson(raw);
-        rows.push(item);
-      }
-      cursor = page.docs.length === size ? page.docs[size - 1] : null;
-      if (cursor) await new Promise(resolve => setTimeout(resolve, 0));
-    } while (cursor);
+    try {
+      do {
+        caseCollection(uid);
+        if (getState().user !== owner) throw new Error("खाते बदलले आहे.");
+        const query = cursor ? col.startAfter(cursor) : col;
+        const page = await query.limit(size).get({ source: "server" });
+        caseCollection(uid);
+        if (getState().user !== owner || page.metadata?.fromCache) throw new Error("केस पुन्हा उघडा.");
+        for (const doc of page.docs) {
+          const raw = doc.data();
+          const item = normalizeCaseRecord({ ...raw, id: doc.id }, doc.id);
+          if (!raw.caseRevision) item.legacyBase = stableJson(raw);
+          rows.push(item);
+        }
+        cursor = page.docs.length === size ? page.docs[size - 1] : null;
+        if (cursor) await new Promise(resolve => setTimeout(resolve, 0));
+      } while (cursor);
+    } catch (serverErr) {
+      if (getState().user !== owner) throw serverErr;
+      try {
+        const cached = await readCachedCases(uid);
+        return cached.sort((a: CourtCase, b: CourtCase) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
+      } catch { throw serverErr; }
+    }
     try { localStorage.removeItem("vyaj_court_cases_v1_" + uid); } catch { /* storage unavailable */ }
     return rows.sort((a: CourtCase, b: CourtCase) => a.status !== b.status
       ? (a.status === "active" ? -1 : 1)
@@ -1317,8 +1325,8 @@ export function mergeCourtCasePair(master: CourtCase, sec: CourtCase, opts?: { a
     oppositeAdvocate: master.oppositeAdvocate || sec.oppositeAdvocate || "",
     claimAmount: Math.max(Number(master.claimAmount || 0), Number(sec.claimAmount || 0)),
     courtFeePaid: Math.max(Number(master.courtFeePaid || 0), Number(sec.courtFeePaid || 0)),
-    expensesTotal: Math.max(Number(master.expensesTotal || 0), Number(sec.expensesTotal || 0)),
-    recoveredTotal: Math.max(Number(master.recoveredTotal || 0), Number(sec.recoveredTotal || 0)),
+    expensesTotal: (() => { const es = mergedLedger.filter((e: any) => e && e.type === "expense"); return es.length ? paiseToRupees(es.reduce((a: bigint, e: any) => a + toPaise(e.amount || 0), 0n)) : Math.max(Number(master.expensesTotal || 0), Number(sec.expensesTotal || 0)); })(),
+    recoveredTotal: (() => { const rs = mergedLedger.filter((e: any) => e && e.type === "recovery"); return rs.length ? paiseToRupees(rs.reduce((a: bigint, e: any) => a + toPaise(e.amount || 0), 0n)) : Math.max(Number(master.recoveredTotal || 0), Number(sec.recoveredTotal || 0)); })(),
     challanGrn: master.challanGrn || sec.challanGrn || "",
     loanDate: master.loanDate || sec.loanDate || "",
     chequeBounceDate: master.chequeBounceDate || sec.chequeBounceDate || "",

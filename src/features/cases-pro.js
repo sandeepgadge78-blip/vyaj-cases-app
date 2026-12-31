@@ -158,14 +158,24 @@ ${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(String(r[0]))}</td><td clas
                         showToast("पावती सापडली नाही", "err");
                         return;
                     }
-                    const isImg = dataUrl.startsWith("data:image/");
-                    openModal("caseRcptViewModal", `<div class="modal-head"><h3>📎 पावती</h3><button type="button" class="sm" id="rvX">✕</button></div>${isImg ? `<img src="${dataUrl}" style="max-width:100%;border-radius:8px"/>` : `<iframe src="${dataUrl}" style="width:100%;height:70vh;border:0"></iframe>`}`, {
+                    const isImg = /^data:image\/(?:png|jpe?g|webp|gif);base64,/i.test(dataUrl);
+                    const isPdf = /^data:application\/pdf;base64,/i.test(dataUrl);
+                    const pv = isImg ? `<img src="${dataUrl}" style="max-width:100%;border-radius:8px"/>` : isPdf ? `<iframe src="${dataUrl}" sandbox="allow-same-origin" style="width:100%;height:70vh;border:0"></iframe>` : `<div class="meta-box" style="padding:12px">⚠️ केवळ Image/PDF समर्थित.</div>`;
+                    openModal("caseRcptViewModal", `<div class="modal-head"><h3>📎 पावती</h3><button type="button" class="sm" id="rvX">✕</button></div>${pv}`, {
                         onAfterRender: (vc) => vc?.querySelector("#rvX")?.addEventListener("click", () => closeModal("caseRcptViewModal"))
                     });
                 }));
                 card.querySelectorAll("[data-rc-del]").forEach((b) => b.addEventListener("click", async () => {
-                    const rid = b.getAttribute("data-rc-del") || "";
-                    cur = { ...cur, legalMeta: { ...(cur.legalMeta || {}), expenseReceipts: (cur.legalMeta?.expenseReceipts || []).filter((x) => x.id !== rid) } };
+                    const rid = b.getAttribute("data-rc-del") || "", existing = cur.legalMeta?.expenseReceipts || [], target = existing.find((x) => x.id === rid);
+                    const nextMeta = { ...(cur.legalMeta || {}), expenseReceipts: existing.filter((x) => x.id !== rid) };
+                    if (target) {
+                        const amt = Number(target.amount || 0);
+                        if (target.category === "bailiff_summons" && amt > 0)
+                            nextMeta.bailiffSummonsFee = Math.max(0, Number(nextMeta.bailiffSummonsFee || 0) - amt);
+                        if (target.category === "bailiff_decree" && amt > 0)
+                            nextMeta.bailiffDecreeFee = Math.max(0, Number(nextMeta.bailiffDecreeFee || 0) - amt);
+                    }
+                    cur = { ...cur, legalMeta: nextMeta };
                     await saveCourtCase(uid, cur);
                     showToast("पावती काढली", "ok");
                     await onDone();

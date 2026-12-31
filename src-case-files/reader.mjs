@@ -42,7 +42,7 @@ thumb.width=1;thumb.height=1;ctx.clearRect(0,0,1,1);
 return {ink,dark:dark/(108*148),height:rows.filter(x=>x>=16).length/148,
 width:columns.filter(x=>x>=22).length/108,vertical:Math.max(...columns)/148};
 }
-export async function preprocessForOcr(src){
+export async function preprocessForOcr(src, deep = false){
 const pad=10,w=src.width,h=src.height;
 const out=document.createElement("canvas");
 out.width=w+pad*2;out.height=h+pad*2;
@@ -51,7 +51,7 @@ ctx.fillStyle="#ffffff";ctx.fillRect(0,0,out.width,out.height);
 ctx.drawImage(src,pad,pad);
 try{
 const img=ctx.getImageData(pad,pad,w,h),d=img.data;
-const processed=await processPixels(d);
+const processed=await processPixels(d, { width: w, height: h, deep: Boolean(deep) });
 ctx.putImageData(new ImageData(processed,w,h),pad,pad);
 }catch{ /* ignore tainted canvas */ }
 return out;
@@ -130,6 +130,7 @@ if(ocrQueue.length && recognize){
 const digitalHeavy=pdf.numPages>20&&ocrQueue.length<pdf.numPages*0.65;
 const priority=(n)=>n<=5?0:n>=pdf.numPages-3?1:2;
 const ordered=digitalHeavy?[...ocrQueue].sort((a,b)=>priority(a)-priority(b)||a-b):ocrQueue;
+const ocrStart=Date.now(),ocrBudgetMs=Math.max(90000,ordered.length*14000);
 
 let done=0;
 for(const n of ordered){

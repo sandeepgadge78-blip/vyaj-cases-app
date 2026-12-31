@@ -3,6 +3,7 @@ import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardH
 import { requireVaultAccess, resetVaultLockSession, loadVaultLockConfig, lockVaultNow, openVaultSecuritySettingsModal } from "./features/vault-lock-pro.js";
 import { resetPoaSession } from "./features/poa-vault.js";
 import { clearGeminiSession } from "./core/pdf-ai-pro.js";
+import { terminateImageWorkerPool } from "./core/background.js";
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
@@ -409,6 +410,7 @@ function wireEvents() {
     $("headerPrivacyBtn")?.addEventListener("click", () => {
         const next = !getState().ui.hideAmounts;
         setState({ ui: { hideAmounts: next } });
+        document.body.classList.toggle("vcp-privacy-blur", next);
         renderHomeDashboard();
         showToast(next ? "🙈 Privacy Mode चालू (रकमा लपवल्या)" : "👁️ Privacy Mode बंद", "ok");
     });
@@ -489,8 +491,9 @@ async function boot() {
     if ("serviceWorker" in navigator) {
         navigator.serviceWorker.register("./sw.js").then((reg) => { reg.update().catch(() => { }); }).catch(() => { });
         navigator.serviceWorker.addEventListener("controllerchange", () => {
-            if (!sessionStorage.getItem("vcp_sw_v306")) {
-                sessionStorage.setItem("vcp_sw_v306", "1");
+            const swKey = `vcp_sw_${APP_VERSION}`;
+            if (!sessionStorage.getItem(swKey)) {
+                sessionStorage.setItem(swKey, "1");
                 location.reload();
             }
         });
@@ -502,6 +505,7 @@ async function boot() {
         resetVaultLockSession();
         resetPoaSession();
         resetMasterProfileSession();
+        terminateImageWorkerPool();
         cachedCases = [];
         if (getState().user) {
             const old = await import("./features/cases.js");
@@ -543,6 +547,7 @@ async function boot() {
                 $("splashScreen")?.classList.add("hidden");
             }
             void refreshHomeData();
+            void handleLaunchShortcutOrShare();
         };
         if (isPinEnabled() && !isUnlockedInSession()) {
             showPinOverlay({ mode: "unlock", title: prof.bizName || "Vyaj Cases Pro", onVerified: () => void launch() });

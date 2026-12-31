@@ -35,7 +35,7 @@ service cloud.firestore {
             && aid is string && aid.matches('[0-9a-f-]{36}')
             && !exists(audit) && getAfter(audit).data.by == uid
             && getAfter(audit).data.action in ['CASE_CREATED', 'CASE_UPDATED', 'CASE_RESTORED']
-            && d.keys().size() <= 60
+            && d.keys().size() <= 80
             && (!('cnr' in d) || (d.cnr is string && d.cnr.size() <= 32))
             && (!('borrowerName' in d) || (d.borrowerName is string && d.borrowerName.size() <= 160));
         }
