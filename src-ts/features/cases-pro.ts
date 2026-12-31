@@ -8,6 +8,7 @@ import {
 } from "../data/cases-repo.js";
 import { esc, fmtDateShort, showToast, openModal, closeModal, openConfirmDialog, printPureWhiteA4 } from "../ui/dom-utils.js";
 import { openLimitationGuardianModal, openOrder21CasePickerModal, openSPenAnnotatorModal } from "./legal-pro-stage4.js";
+import { openMorningCourtBriefModal } from "./morning-brief.js";
 
 const fmtInr = (v: number): string => formatPaiseInr(toPaise(v));
 const A4_CSS = "body{font-family:'Noto Sans Devanagari',Arial,sans-serif;color:#111;font-size:11px;margin:12px}h2{margin:0 0 4px;font-size:15px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #333;padding:5px 6px;text-align:left}th{background:#f1f5f9}.r{text-align:right;font-variant-numeric:tabular-nums}.tot td{font-weight:700;background:#eef2ff}";
@@ -325,13 +326,14 @@ ${lokAdalatList.slice(0, 12).map((c) => `<div class="meta-box row-between" style
 <button type="button" class="${tab === "adv" ? "primary" : ""} xs" style="flex:1" data-cpt="adv">👨‍⚖️ वकील हिशोब</button>
 <button type="button" class="${tab === "darkhast" ? "primary" : ""} xs" style="flex:1" data-cpt="darkhast">⚖️ डार्कहास्त/लोकअदालत</button>
 <button type="button" class="${tab === "settle" ? "primary" : ""} xs" style="flex:1" data-cpt="settle">📅 हप्ते</button><button type="button" class="${tab === "merge" ? "primary" : ""} xs" style="flex:1" data-cpt="merge">🔗 मर्ज${dupGroups.length ? ` (${dupGroups.length})` : ""}</button></div>
-<div class="row" style="gap:4px;margin-bottom:8px"><button type="button" class="xs" style="flex:1" id="cpLimitBtn">⏳ मुदत संरक्षक</button><button type="button" class="xs" style="flex:1" id="cpO21Btn">⚖️ Order XXI R.1</button><button type="button" class="xs" style="flex:1" id="cpSpenBtn">✍️ S-Pen नोट्स</button></div><div style="max-height:56vh;overflow:auto">${body}</div>`, {
+<div class="row" style="gap:4px;margin-bottom:8px"><button type="button" class="xs" style="flex:1" id="cpLimitBtn">⏳ मुदत संरक्षक</button><button type="button" class="xs" style="flex:1" id="cpO21Btn">⚖️ Order XXI R.1</button><button type="button" class="xs" style="flex:1" id="cpSpenBtn">✍️ S-Pen</button><button type="button" class="xs" style="flex:1" id="cpBriefBtn">☀️ ब्रीफ</button></div><div style="max-height:56vh;overflow:auto">${body}</div>`, {
       onAfterRender: (card) => {
         if (!card) return;
         card.querySelector("#cpX")?.addEventListener("click", () => closeModal("casesProHubModal"));
         card.querySelector("#cpLimitBtn")?.addEventListener("click", () => { closeModal("casesProHubModal"); openLimitationGuardianModal(cases); });
         card.querySelector("#cpO21Btn")?.addEventListener("click", () => { closeModal("casesProHubModal"); openOrder21CasePickerModal(cases); });
         card.querySelector("#cpSpenBtn")?.addEventListener("click", () => { closeModal("casesProHubModal"); openSPenAnnotatorModal(); });
+        card.querySelector("#cpBriefBtn")?.addEventListener("click", () => { closeModal("casesProHubModal"); openMorningCourtBriefModal(cases); });
         card.querySelectorAll("[data-cpt]").forEach((b) => b.addEventListener("click", () => { tab = (b.getAttribute("data-cpt") as "adv" | "darkhast" | "settle" | "merge") || "adv"; render(); }));
         card.querySelector("#cpAdvPdf")?.addEventListener("click", () => {
           const totA = advList.reduce((s, x) => s + x.agreed, 0), totP = advList.reduce((s, x) => s + x.paid, 0);
