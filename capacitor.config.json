@@ -3,7 +3,8 @@
   "appName": "Vyaj Cases Pro",
   "webDir": "dist",
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "url": "https://vyaj-cases-pro.web.app"
   },
   "android": {
     "allowMixedContent": false,
