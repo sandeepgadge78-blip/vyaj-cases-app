@@ -1,7 +1,9 @@
 // Vyaj Cases Pro — Offline-First IndexedDB Mirror & Delta Sync Store (UID-Isolated)
 import type { CourtCase } from "./cases-repo.js";
 
-const DB_NAME = "vcp_offline_mirror_v1", DB_VERSION = 1, STORE_CASES = "cases", STORE_META = "syncMeta";
+const DB_NAME = "vcp_offline_mirror_v1", DB_VERSION = 2, STORE_CASES = "cases", STORE_META = "syncMeta", STORE_BACKUPS = "autoBackups";
+export interface RollingBackupMeta { pk: string; uid: string; dateIso: string; caseCount: number; sha256: string; createdAt: number; }
+interface RollingBackupRow extends RollingBackupMeta { cases: CourtCase[]; }
 export interface SyncMetaRecord { uid: string; lastSyncIso: string; caseCount: number; updatedAt: number; }
 interface StoredCaseRow { pk: string; uid: string; id: string; updatedAt: string; payload: CourtCase; }
 
@@ -18,6 +20,7 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_CASES)) db.createObjectStore(STORE_CASES, { keyPath: "pk" }).createIndex("by_uid", "uid", { unique: false });
         if (!db.objectStoreNames.contains(STORE_META)) db.createObjectStore(STORE_META, { keyPath: "uid" });
+        if (!db.objectStoreNames.contains(STORE_BACKUPS)) db.createObjectStore(STORE_BACKUPS, { keyPath: "pk" }).createIndex("by_uid", "uid", { unique: false });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
@@ -133,4 +136,46 @@ export function mergeDeltaCases(existing: CourtCase[], delta: CourtCase[], delet
     else map.set(d.id, d);
   }
   return Array.from(map.values()).sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
+}
+
+export async function saveRollingBackupToIdb(uid: string, dateIso: string, cases: CourtCase[], sha256 = "", maxDays = 7): Promise<boolean> {
+  const db = await openOfflineDb();
+  if (!db || !uid || !dateIso || !cases.length) return false;
+  return new Promise<boolean>((resolve) => {
+    try {
+      const tx = db.transaction([STORE_BACKUPS], "readwrite");
+      const st = tx.objectStore(STORE_BACKUPS);
+      st.put({ pk: `${uid}:${dateIso}`, uid, dateIso, caseCount: cases.length, sha256, createdAt: Date.now(), cases } as RollingBackupRow);
+      const req = st.index("by_uid").getAll(IDBKeyRange.only(uid));
+      req.onsuccess = () => {
+        const all = ((req.result || []) as RollingBackupRow[]).sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+        for (const old of all.slice(maxDays)) st.delete(old.pk);
+      };
+      tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+
+export async function listRollingBackupsFromIdb(uid: string): Promise<RollingBackupMeta[]> {
+  const db = await openOfflineDb();
+  if (!db || !uid) return [];
+  return new Promise<RollingBackupMeta[]>((resolve) => {
+    try {
+      const req = db.transaction([STORE_BACKUPS], "readonly").objectStore(STORE_BACKUPS).index("by_uid").getAll(IDBKeyRange.only(uid));
+      req.onsuccess = () => resolve(((req.result || []) as RollingBackupRow[]).map(({ pk, uid: u, dateIso, caseCount, sha256, createdAt }) => ({ pk, uid: u, dateIso, caseCount, sha256, createdAt })).sort((a, b) => b.dateIso.localeCompare(a.dateIso)));
+      req.onerror = () => resolve([]);
+    } catch { resolve([]); }
+  });
+}
+
+export async function loadRollingBackupFromIdb(uid: string, dateIso: string): Promise<CourtCase[] | null> {
+  const db = await openOfflineDb();
+  if (!db || !uid || !dateIso) return null;
+  return new Promise<CourtCase[] | null>((resolve) => {
+    try {
+      const req = db.transaction([STORE_BACKUPS], "readonly").objectStore(STORE_BACKUPS).get(`${uid}:${dateIso}`);
+      req.onsuccess = () => resolve((req.result as RollingBackupRow | undefined)?.cases ?? null);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
 }

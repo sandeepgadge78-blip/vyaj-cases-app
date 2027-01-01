@@ -9,7 +9,8 @@ import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image
 import { db, getUserPaths } from "../core/firebase.js";
 import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 import { sha256HexFast, getWebCrypto } from "../core/wasm-engine.js";
-import { saveCasesSnapshotToIdb, loadCasesFromIdb, upsertCaseInIdb, upsertCasesBatchInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
+import { saveCasesSnapshotToIdb, saveRollingBackupToIdb, loadCasesFromIdb, upsertCaseInIdb, upsertCasesBatchInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
+const dailyRollingBackupDone = new Set<string>();
 
 export type CaseTypeCode = "ni138" | "summary37" | "civil" | "execution" | "notice";
 
@@ -295,6 +296,8 @@ export async function listCourtCases(uid: string): Promise<CourtCase[]> {
     try { localStorage.removeItem("vyaj_court_cases_v1_" + uid); } catch { /* storage unavailable */ }
     const sorted = rows.sort((a: CourtCase, b: CourtCase) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
     void saveCasesSnapshotToIdb(uid, sorted);
+    const bkpKey = `${uid}:${getIstTodayIso(0)}`;
+    if (sorted.length && !dailyRollingBackupDone.has(bkpKey)) { dailyRollingBackupDone.add(bkpKey); void saveRollingBackupToIdb(uid, getIstTodayIso(0), sorted); }
     return sorted;
   })();
   casesInFlight = { uid, promise: run };

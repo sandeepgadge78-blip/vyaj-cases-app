@@ -6,7 +6,8 @@ import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image
 import { db, getUserPaths } from "../core/firebase.js";
 import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 import { sha256HexFast, getWebCrypto } from "../core/wasm-engine.js";
-import { saveCasesSnapshotToIdb, loadCasesFromIdb, upsertCaseInIdb, upsertCasesBatchInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
+import { saveCasesSnapshotToIdb, saveRollingBackupToIdb, loadCasesFromIdb, upsertCaseInIdb, upsertCasesBatchInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
+const dailyRollingBackupDone = new Set();
 export const CASE_TYPE_LABELS = {
     ni138: "चेक बाऊन्स (NI Act 138)",
     summary37: "Summary Suit (Order 37)",
@@ -163,6 +164,11 @@ export async function listCourtCases(uid) {
         catch { }
         const sorted = rows.sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
         void saveCasesSnapshotToIdb(uid, sorted);
+        const bkpKey = `${uid}:${getIstTodayIso(0)}`;
+        if (sorted.length && !dailyRollingBackupDone.has(bkpKey)) {
+            dailyRollingBackupDone.add(bkpKey);
+            void saveRollingBackupToIdb(uid, getIstTodayIso(0), sorted);
+        }
         return sorted;
     })();
     casesInFlight = { uid, promise: run };

@@ -1,4 +1,4 @@
-const DB_NAME = "vcp_offline_mirror_v1", DB_VERSION = 1, STORE_CASES = "cases", STORE_META = "syncMeta";
+const DB_NAME = "vcp_offline_mirror_v1", DB_VERSION = 2, STORE_CASES = "cases", STORE_META = "syncMeta", STORE_BACKUPS = "autoBackups";
 let dbPromise = null;
 const hasIdb = () => typeof indexedDB !== "undefined" && typeof indexedDB.open === "function";
 function openOfflineDb() {
@@ -15,6 +15,8 @@ function openOfflineDb() {
                     db.createObjectStore(STORE_CASES, { keyPath: "pk" }).createIndex("by_uid", "uid", { unique: false });
                 if (!db.objectStoreNames.contains(STORE_META))
                     db.createObjectStore(STORE_META, { keyPath: "uid" });
+                if (!db.objectStoreNames.contains(STORE_BACKUPS))
+                    db.createObjectStore(STORE_BACKUPS, { keyPath: "pk" }).createIndex("by_uid", "uid", { unique: false });
             };
             req.onsuccess = () => resolve(req.result);
             req.onerror = () => resolve(null);
@@ -173,4 +175,57 @@ export function mergeDeltaCases(existing, delta, deletedIds = []) {
             map.set(d.id, d);
     }
     return Array.from(map.values()).sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
+}
+export async function saveRollingBackupToIdb(uid, dateIso, cases, sha256 = "", maxDays = 7) {
+    const db = await openOfflineDb();
+    if (!db || !uid || !dateIso || !cases.length)
+        return false;
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction([STORE_BACKUPS], "readwrite");
+            const st = tx.objectStore(STORE_BACKUPS);
+            st.put({ pk: `${uid}:${dateIso}`, uid, dateIso, caseCount: cases.length, sha256, createdAt: Date.now(), cases });
+            const req = st.index("by_uid").getAll(IDBKeyRange.only(uid));
+            req.onsuccess = () => {
+                const all = (req.result || []).sort((a, b) => b.dateIso.localeCompare(a.dateIso));
+                for (const old of all.slice(maxDays))
+                    st.delete(old.pk);
+            };
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+        }
+        catch {
+            resolve(false);
+        }
+    });
+}
+export async function listRollingBackupsFromIdb(uid) {
+    const db = await openOfflineDb();
+    if (!db || !uid)
+        return [];
+    return new Promise((resolve) => {
+        try {
+            const req = db.transaction([STORE_BACKUPS], "readonly").objectStore(STORE_BACKUPS).index("by_uid").getAll(IDBKeyRange.only(uid));
+            req.onsuccess = () => resolve((req.result || []).map(({ pk, uid: u, dateIso, caseCount, sha256, createdAt }) => ({ pk, uid: u, dateIso, caseCount, sha256, createdAt })).sort((a, b) => b.dateIso.localeCompare(a.dateIso)));
+            req.onerror = () => resolve([]);
+        }
+        catch {
+            resolve([]);
+        }
+    });
+}
+export async function loadRollingBackupFromIdb(uid, dateIso) {
+    const db = await openOfflineDb();
+    if (!db || !uid || !dateIso)
+        return null;
+    return new Promise((resolve) => {
+        try {
+            const req = db.transaction([STORE_BACKUPS], "readonly").objectStore(STORE_BACKUPS).get(`${uid}:${dateIso}`);
+            req.onsuccess = () => resolve(req.result?.cases ?? null);
+            req.onerror = () => resolve(null);
+        }
+        catch {
+            resolve(null);
+        }
+    });
 }
