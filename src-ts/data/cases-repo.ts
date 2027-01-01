@@ -308,9 +308,21 @@ export async function listCourtCasesDelta(uid: string, existing?: CourtCase[]): 
   const owner = getState().user, meta = await getLastSyncMeta(uid), base = existing && existing.length ? existing : await loadCasesFromIdb(uid);
   if (!meta?.lastSyncIso || !base.length) { const full = await listCourtCases(uid); return { cases: full, deltaCount: full.length, usedDelta: false }; }
   try {
-    const snap = await caseCollection(uid).where("updatedAt", ">", meta.lastSyncIso).get({ source: "server" });
+    const [snap, trashSnap] = await Promise.all([
+      caseCollection(uid).where("updatedAt", ">", meta.lastSyncIso).get({ source: "server" }),
+      getUserPaths(uid).root.collection("meta").where("kind", "==", "trash_case").get({ source: "server" }).catch(() => null)
+    ]);
     if (getState().user !== owner) throw new Error("खाते बदलले आहे.");
     const deletedIds: string[] = [];
+    if (trashSnap?.docs?.length) {
+      for (const td of trashSnap.docs) {
+        const d = td.data() || {};
+        if (String(d.deletedAt || "") > meta.lastSyncIso) {
+          const tombstoneId = String(d.caseData?.id || td.id.replace(/^trash_/, "") || "");
+          if (tombstoneId) deletedIds.push(tombstoneId);
+        }
+      }
+    }
     const changed: CourtCase[] = [];
     let maxIso = "";
     for (const doc of snap.docs) {

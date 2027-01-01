@@ -4,6 +4,10 @@ import { getState } from "../core/store.js";
 import { sha256HexFast, getWebCrypto } from "../core/wasm-engine.js";
 import {restoreFile} from "./case-intake.js";
 import { attachmentIds, listCourtCases } from "../data/cases-repo.js";
+import { auditCasesIntegrity } from "../data/integrity-engine.js";
+import { listRollingBackupsFromIdb, loadRollingBackupFromIdb } from "../data/offline-store.js";
+import { getRecentErrors, clearRecentErrors } from "../core/error-monitor.js";
+import { getPerfSummary } from "../core/perf-monitor.js";
 import { stableJson, writeAtomicAuditLog } from "../data/account-image.js";
 import { esc, fmtDateShort, showToast, openModal, closeModal, openConfirmDialog } from "../ui/dom-utils.js";
 
@@ -468,6 +472,16 @@ export function openBackupVaultModal(onRestored?: () => void): void {
         </div>
         <div id="vltStatusMsg" class="muted" style="font-size:0.8rem;margin-top:8px;"></div>
       </div>
+
+      <div class="card-box" style="padding:12px;">
+        <h4 style="margin:0 0 8px;">🩺 System Health, Data Integrity व 7-Day Auto-Backup</h4>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <button type="button" id="vltHealthBtn" class="sm" style="flex:1;">🩺 Integrity व Errors तपासा</button>
+          <button type="button" id="vltClearErrBtn" class="sm">🧹 Error Log साफ करा</button>
+        </div>
+        <div id="vltHealthOut" class="muted" style="font-size:0.78rem;margin-bottom:8px;"></div>
+        <div id="vltRollingList" class="muted" style="font-size:0.78rem;">⏳ 7-दिवसीय ऑटो-बॅकअप तपासत आहे...</div>
+      </div>
     </div>
   `;
 
@@ -531,6 +545,46 @@ export function openBackupVaultModal(onRestored?: () => void): void {
       statusEl.innerHTML = `<span style="color:#f87171;">❌ ${esc(e?.message || "रिस्टोअर अयशस्वी")}</span>`;
     }
   });
+
+  const healthOut = root.querySelector("#vltHealthOut") as HTMLElement | null;
+  const rollingEl = root.querySelector("#vltRollingList") as HTMLElement | null;
+  root.querySelector("#vltHealthBtn")?.addEventListener("click", async () => {
+    const uid = getState().user?.uid;
+    if (!uid || !healthOut) return;
+    healthOut.textContent = "तपासणी सुरू...";
+    try {
+      const rows = await listCourtCases(uid);
+      const rep = auditCasesIntegrity(rows);
+      const errs = getRecentErrors().slice(-5);
+      const perf = getPerfSummary().slice(0, 4);
+      const findingsHtml = rep.findings.slice(0, 8).map((f) => `<div style="margin-top:3px;color:${f.severity === "error" ? "#f87171" : "#fbbf24"};">• [${esc(f.code)}] ${esc(f.borrowerName)}: ${esc(f.detail)}</div>`).join("");
+      const errHtml = errs.length ? `<div style="margin-top:6px;"><strong>शेवटचे ${errs.length} Errors:</strong>${errs.map((e) => `<div style="font-size:0.72rem;color:#fca5a5;">${esc(e.at.slice(11, 19))} [${esc(e.source)}] ${esc(e.message)}</div>`).join("")}</div>` : `<div style="margin-top:4px;color:#10b981;">✅ कोणताही crash/error नोंदवलेला नाही.</div>`;
+      const perfHtml = perf.length ? `<div style="margin-top:6px;font-size:0.72rem;">⚡ Perf: ${perf.map((p) => `${esc(p.name)} p50=${p.p50Ms}ms`).join(" • ")}</div>` : "";
+      healthOut.innerHTML = `<div>केसेस तपासल्या: <strong>${rep.checkedCount}</strong> | त्रुटी: <strong style="color:${rep.errorCount ? "#f87171" : "#10b981"}">${rep.errorCount}</strong> | सूचना: <strong>${rep.warnCount}</strong></div>${findingsHtml}${errHtml}${perfHtml}`;
+    } catch (e: any) {
+      healthOut.textContent = e?.message || "तपासणी अयशस्वी";
+    }
+  });
+  root.querySelector("#vltClearErrBtn")?.addEventListener("click", () => {
+    clearRecentErrors();
+    showToast("🧹 Error Log साफ केला.", "ok");
+    if (healthOut) healthOut.textContent = "✅ Error Log साफ केला.";
+  });
+  (async () => {
+    const uid = getState().user?.uid;
+    if (!uid || !rollingEl) return;
+    const list = await listRollingBackupsFromIdb(uid);
+    if (!list.length) { rollingEl.textContent = "अजून 7-दिवसीय स्थानिक ऑटो-बॅकअप तयार झालेला नाही (केसेस उघडल्यावर आपोआप तयार होईल)."; return; }
+    rollingEl.innerHTML = `<div style="font-weight:700;margin-bottom:4px;">📅 स्थानिक 7-दिवसीय ऑटो-बॅकअप (${list.length}):</div>` + list.map((b) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 0;border-top:1px solid var(--border);"><span>${esc(b.dateIso)} • <strong>${b.caseCount}</strong> केसेस</span><button type="button" class="xs" data-roll-dl="${esc(b.dateIso)}">⬇️ JSON</button></div>`).join("");
+    rollingEl.querySelectorAll("[data-roll-dl]").forEach((btn) => btn.addEventListener("click", async () => {
+      const dt = btn.getAttribute("data-roll-dl") || "";
+      const snapCases = await loadRollingBackupFromIdb(uid, dt);
+      if (!snapCases?.length) { showToast("स्नॅपशॉट सापडला नाही.", "err"); return; }
+      const payload = JSON.stringify({ exportedAt: new Date().toISOString(), source: "rolling_idb_backup", dateIso: dt, cases: snapCases }, null, 2);
+      triggerFileDownload(new Blob([payload], { type: "application/json" }), `vyaj-cases-rolling-${dt}.json`);
+      showToast(`✅ ${dt} चा ऑटो-बॅकअप डाउनलोड झाला.`, "ok");
+    }));
+  })().catch(() => {});
 }
 
 // ===== 30-Day Soft Delete Recycle Bin (Stored safely in users/{uid}/meta/trash_*) =====
