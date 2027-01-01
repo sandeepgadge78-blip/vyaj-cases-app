@@ -1,5 +1,5 @@
 import { processPixels } from "../core/background.js";
-import { isNativeAndroid, nativeOcrDevanagari } from "../core/native-bridge.js";
+import { isNativeAndroid, nativeOcrDevanagari, nativeRenderPdfPage } from "../core/native-bridge.js";
 const base='https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/';
 const mainHash='sha384-sfVIUNurWp6s9lXJDrPCvC2JDtjF871M0ER6b5/miQp0vmd0DMcYNG9T/P3JWHSk';
 const workerHash='sha384-r+v7valyP+Zngo8+Z4PXjhQQPVmnAGB76tYU0BRrtcyH5ueek2POzl/YQtvRmVBB';
@@ -86,9 +86,26 @@ const weird=(clean.match(/[~`^|\\{}[\]<>@#$%*_+=;]/g)||[]).length;
 if(clean.length>80&&weird/clean.length>0.07&&!/[\u0900-\u097f]{4}/.test(clean)&&!GOOD_DOC_KW.test(clean))return true;
 return false;
 }
+async function readPagesNativeAndroidOffline(file,progress,signal,onMiss){
+const b64=await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>{const s=String(r.result||"");res(s.includes(",")?s.split(",")[1]:s)};r.onerror=()=>rej(Error('PDF read failed'));r.readAsDataURL(file);});
+const first=await bounded(nativeRenderPdfPage(b64,0,1.8),25000);
+if(!first?.base64Png||!first.pageCount)return null;
+const total=Math.min(first.pageCount,60),pages=new Array(total).fill("");
+for(let idx=0;idx<total;idx++){
+signal?.throwIfAborted(); progress(idx+1,total,'OCR');
+const pg=idx===0?first:await bounded(nativeRenderPdfPage(b64,idx,1.8),25000);
+if(!pg?.base64Png){onMiss?.(idx+1);continue;}
+try{ const o=await bounded(nativeOcrDevanagari(pg.base64Png),18000); pages[idx]=String(o?.text||"").replace(/[ \t]+/g,' ').trim(); if(!pages[idx])onMiss?.(idx+1); }catch{onMiss?.(idx+1);}
+}
+return pages;
+}
 export async function readPages(file,progress=()=>{},recognize,signal,onMiss,layouts,preview){
 if(!file.size||file.size>32*1024*1024)throw Error('Choose a PDF up to 32 MB');
-const lib=await load();
+let lib;
+try{lib=await load();}catch(loadErr){
+if(!preview&&isNativeAndroid()){ const np=await readPagesNativeAndroidOffline(file,progress,signal,onMiss); if(np)return np; }
+throw loadErr;
+}
 if(!cachedWorkerUrl){
 const response=await fetch(base+'pdf.worker.min.mjs',{integrity:workerHash,credentials:'omit',signal:AbortSignal.timeout(60000)});
 if(!response.ok)throw Error('PDF worker unavailable');
@@ -179,8 +196,9 @@ return {txt:t,conf:c,rw,score:rw*Math.max(20,c)};
 const sideways=shape.vertical>.78&&shape.height<.35&&shape.ink<.25;
 const denseForm=shape.ink>=0.055&&shape.width>=0.48&&shape.height>=0.48;
 let best=await runOcr(sideways?90:0);
-if((sideways||denseForm)&&best.rw<5&&Date.now()-ocrStart<ocrBudgetMs-8000){
-for(const delta of sideways?[0,270]:[90,270]){
+if(best.rw<5&&Date.now()-ocrStart<ocrBudgetMs-8000){
+const deltas=sideways?[0,270,180]:denseForm?[180,90,270]:[180];
+for(const delta of deltas){
 signal?.throwIfAborted();
 const alt=await runOcr(delta);
 if(alt.score>best.score)best=alt;

@@ -1,5 +1,5 @@
 import { loadTesseractOnDemand } from "./ocr-scanner.js";
-import { isNativeAndroid, nativeOcrDevanagari } from "../core/native-bridge.js";
+import { isNativeAndroid, nativeOcrDevanagari, nativeRenderPdfPage } from "../core/native-bridge.js";
 import { showToast } from "../ui/dom-utils.js";
 
 const PDFJS_BASE = "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/";
@@ -139,7 +139,32 @@ async function loadPdfJsOnDemand(): Promise<any> {
   return lib;
 }
 
+async function fileToBase64Raw(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => { const s = String(r.result || ""); resolve(s.includes(",") ? s.split(",")[1] : s); };
+    r.onerror = () => reject(new Error("PDF वाचता आला नाही"));
+    r.readAsDataURL(file);
+  });
+}
+
 export async function extractPagesFromPdfFile(file: File, maxPages = 25): Promise<{ pageImages: string[]; embeddedText: string; totalPages: number; truncated: boolean }> {
+  if (isNativeAndroid()) {
+    try {
+      const b64Pdf = await fileToBase64Raw(file);
+      const first = await nativeRenderPdfPage(b64Pdf, 0, 1.8);
+      if (first?.base64Png && first.pageCount > 0) {
+        const totalPages = first.pageCount;
+        const total = Math.min(totalPages, maxPages);
+        const pageImages: string[] = [`data:image/png;base64,${first.base64Png}`];
+        for (let idx = 1; idx < total; idx++) {
+          const pg = await nativeRenderPdfPage(b64Pdf, idx, 1.8);
+          if (pg?.base64Png) pageImages.push(`data:image/png;base64,${pg.base64Png}`);
+        }
+        return { pageImages, embeddedText: "", totalPages, truncated: totalPages > total };
+      }
+    } catch {}
+  }
   const lib = await loadPdfJsOnDemand();
   const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
   const pdf = await task.promise;
