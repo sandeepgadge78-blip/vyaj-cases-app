@@ -19,6 +19,7 @@ const $ = (id: string) => document.getElementById(id);
 const APP_VERSION = "v3.1.0";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases: CourtCase[] = [];
+let casesHydratedUid = "";
 
 function getSavedTheme(): "dark" | "light" {
   try {
@@ -327,8 +328,8 @@ function renderHomeDashboard() {
   $("qaCauseList")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCauseListProModal(cachedCases); });
   $("qaDirectory")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openAdvocateDirectoryModal(cachedCases); });
   $("qaTimeline")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCaseTimelineModal(cachedCases); });
-  $("qaBooks")?.addEventListener("click", async () => { const mod = await import("./features/books.js"); mod.openStatutoryBooksWorkspace(cachedCases, "balance"); });
-  $("qaVault")?.addEventListener("click", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); });
+  $("qaBooks")?.addEventListener("click", async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "books", async () => { const mod = await import("./features/books.js"); mod.openStatutoryBooksWorkspace(cachedCases, "balance"); }); });
+  $("qaVault")?.addEventListener("click", async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "docs", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); }); });
   $("qaLegalRef")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); mod.openLegalReadyReckonerModal(); });
 }
 
@@ -339,6 +340,7 @@ async function refreshHomeData(initial?: CourtCase[]) {
     const session = getState().user;
     const rows = initial || await listCourtCases(uid);
     if (session !== getState().user) return;
+    casesHydratedUid = uid;
     cachedCases = rows.filter(c => !c.duplicateOf && !c.userClosed);
   } catch (e: any) {
     showToast(e?.message || "केसेस लोड करताना त्रुटी.", "err");
@@ -371,8 +373,11 @@ async function handleLaunchShortcutOrShare() {
       const mod = await import("./features/cases-suite.js");
       void mod.openCnrQrScannerModal(cachedCases, "", onUpdated);
     } else if (action === "vault") {
-      const mod = await import("./features/cases-vault.js");
-      void mod.openBackupVaultModal(() => void refreshHomeData());
+      const uid = getState().user?.uid || "";
+      void requireVaultAccess(uid, "docs", async () => {
+        const mod = await import("./features/cases-vault.js");
+        void mod.openBackupVaultModal(() => void refreshHomeData());
+      });
     } else if (action === "calc") {
       const mod = await import("./features/cases-suite.js");
       mod.openCourtFeeLimitationModal();
@@ -386,16 +391,6 @@ function wireEvents() {
   updateNetBadge();
 
   $("menuOpenBtn")?.addEventListener("click", openSideDrawer);
-  const patchCasesMenuBtn = () => {
-    const btn = document.querySelector("#courtCasesWorkspace .cos-back-btn") as HTMLElement | null;
-    if (btn && btn.dataset.vcpMenuHook !== "1") {
-      btn.dataset.vcpMenuHook = "1";
-      btn.textContent = "☰";
-      btn.setAttribute("aria-label", "मुख्य मेन्यू");
-      btn.setAttribute("title", "मुख्य मेन्यू");
-    }
-  };
-  new MutationObserver(patchCasesMenuBtn).observe(document.body, { childList: true, subtree: true });
   document.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (target?.closest?.("#courtCasesWorkspace .cos-back-btn")) {
@@ -416,6 +411,7 @@ function wireEvents() {
     const next = !getState().ui.hideAmounts;
     setState({ ui: { hideAmounts: next } });
     document.body.classList.toggle("vcp-privacy-blur", next);
+    void nativeSetSecureScreen(next);
     renderHomeDashboard();
     showToast(next ? "🙈 Privacy Mode चालू (रकमा लपवल्या)" : "👁️ Privacy Mode बंद", "ok");
   });
@@ -438,7 +434,10 @@ function wireEvents() {
   });
 
   $("bannerBackupBtn")?.addEventListener("click", async () => {
-    (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData());
+    const uid = getState().user?.uid || "";
+    await requireVaultAccess(uid, "docs", async () => {
+      (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData());
+    });
   });
 
   $("emailLoginForm")?.addEventListener("submit", async (e) => {
@@ -504,7 +503,7 @@ async function boot() {
     resetPoaSession();
     resetMasterProfileSession();
     terminateImageWorkerPool();
-    cachedCases = [];
+    cachedCases = []; casesHydratedUid = "";
     if(getState().user) {
       const old = await import("./features/cases.js");
       if(version!==authVersion)return;
@@ -518,7 +517,7 @@ async function boot() {
     }
     $("splashScreen")?.classList.add("hidden");
     if (!u) {
-      cachedCases = [];
+      cachedCases = []; casesHydratedUid = "";
       setState({ user: null });
       $("appShell")?.classList.add("hidden");
       $("authScreen")?.classList.remove("hidden");
@@ -537,7 +536,7 @@ async function boot() {
 
     const launch = async () => {
       try { await openCasesWorkspace(); } finally { $("splashScreen")?.classList.add("hidden"); }
-      void refreshHomeData();
+      if (casesHydratedUid !== u.uid) void refreshHomeData();
       void handleLaunchShortcutOrShare();
     };
 

@@ -1,5 +1,6 @@
 import { db } from "../core/firebase.js";
 import { getWebCrypto } from "../core/wasm-engine.js";
+import { isNativeAndroid, nativeAuthenticateBiometric } from "../core/native-bridge.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
 
 export type VaultModuleKey = "license" | "vasuli" | "books" | "decree" | "docs";
@@ -196,6 +197,7 @@ export function openVaultUnlockModal(uid: string, reasonLabel: string, onSuccess
     </div>
     <div id="vuErr" style="color:#f87171;font-size:.78rem;min-height:18px;margin-bottom:8px"></div>
     <button type="button" class="primary" id="vuUnlockBtn" style="width:100%;padding:11px;font-weight:800">🔓 अनलॉक करा</button>
+    ${isNativeAndroid() ? `<button type="button" id="vuBioBtn" style="width:100%;margin-top:8px;padding:10px;font-weight:700;border-radius:10px;border:1px solid rgba(96,165,250,.45);background:rgba(59,130,246,.14);color:#93c5fd;cursor:pointer">👆 फिंगरप्रिंट / फेस लॉकने अनलॉक करा</button>` : ""}
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px">
       <button type="button" class="xs" id="vuForgotBtn" style="background:transparent;border:none;color:#60a5fa;text-decoration:underline">🔑 पासवर्ड बदला / विसरलात?</button>
       <span style="font-size:.7rem;color:#94a3b8">PBKDF2-SHA256 (150k)</span>
@@ -223,6 +225,11 @@ export function openVaultUnlockModal(uid: string, reasonLabel: string, onSuccess
     }
   };
   card.querySelector("#vuUnlockBtn")?.addEventListener("click", () => void tryUnlock());
+  card.querySelector("#vuBioBtn")?.addEventListener("click", async () => {
+    const bio = await nativeAuthenticateBiometric("Vyaj Cases Pro Vault", `अनलॉक करा: ${reasonLabel}`);
+    if (bio.ok) { markUnlocked(); closeModal("vaultUnlockModal"); showToast("🔓 Biometric Vault अनलॉक झाले!", "ok"); await onSuccess(); }
+    else if (bio.error) { errEl.textContent = `⚠️ ${bio.error}`; }
+  });
   pinInp?.addEventListener("keydown", (e) => { if (e.key === "Enter") void tryUnlock(); });
 }
 

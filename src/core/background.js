@@ -31,8 +31,7 @@ function dispatchNext() {
         worker.terminate();
     }
     catch { } task.reject(err); dispatchNext(); };
-    const buf = task.data.byteOffset === 0 && task.data.byteLength === task.data.buffer.byteLength ? task.data.buffer : task.data.slice().buffer;
-    const payload = new Uint8ClampedArray(buf);
+    const payload = task.data.slice();
     worker.postMessage({ data: payload, opts: task.opts }, [payload.buffer]);
 }
 export function terminateImageWorkerPool() {

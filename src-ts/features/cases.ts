@@ -38,6 +38,7 @@ let _dupCacheRef: CourtCase[] | null = null;
 let _dupCacheVal: CourtCase[][] = [];
 function getCachedDupGroups(): CourtCase[][] { if (_dupCacheRef !== casesCache) { _dupCacheRef = casesCache; _dupCacheVal = findDuplicateActiveCaseGroups(casesCache); } const ok = getVerifiedDupSet(); return _dupCacheVal.filter((g) => !ok.has(g.map((x) => x.id).sort().join("|"))); }
 let casesSearchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let casesLoadMoreObserver: IntersectionObserver | null = null;
 let casesFilter: CasesFilter = "all";
 let casesSort: "date" | "claim" | "name" = "date";
 let activeOsTab: CasesOsTab = "cases";
@@ -2247,7 +2248,7 @@ bodyHtml = renderLiveEcourtsPanelHtml() + renderSmartUploadBoxHtml("cosUp");
 bodyHtml = renderReportsTabHtml();
 }
 shell.innerHTML = `
-<div class="cases-os-header"><button type="button" class="cos-back-btn" id="cosExitBtn" title="मुख्य खाती">‹</button><div class="cos-title-wrap"><div class="cos-title"><span style="color:#60a5fa">⚖️</span> न्यायालयीन केसेस OS</div></div><div style="display:flex;align-items:center;gap:6px"><button type="button" id="cosVaultLockBtn" title="Super Ultra Vault Lock" style="height:34px;min-width:36px;padding:0 9px;border-radius:999px;border:1px solid rgba(251,191,36,.45);background:rgba(251,191,36,.14);color:#fbbf24;font-size:.95rem;cursor:pointer">🛡️</button><button type="button" class="cos-new-btn" id="cosNewBtn">+ नवीन</button></div></div><div class="cases-os-body">${bodyHtml}</div>
+<div class="cases-os-header"><button type="button" class="cos-back-btn" id="cosExitBtn" aria-label="मुख्य मेन्यू" title="मुख्य मेन्यू">☰</button><div class="cos-title-wrap"><div class="cos-title"><span style="color:#60a5fa">⚖️</span> न्यायालयीन केसेस OS</div></div><div style="display:flex;align-items:center;gap:6px"><button type="button" id="cosVaultLockBtn" title="Super Ultra Vault Lock" style="height:34px;min-width:36px;padding:0 9px;border-radius:999px;border:1px solid rgba(251,191,36,.45);background:rgba(251,191,36,.14);color:#fbbf24;font-size:.95rem;cursor:pointer">🛡️</button><button type="button" class="cos-new-btn" id="cosNewBtn">+ नवीन</button></div></div><div class="cases-os-body">${bodyHtml}</div>
 ${!selectedCase ? `
 <div class="cases-os-dock"><button type="button" class="cases-dock-tab ${activeOsTab === "cases" ? "active" : ""}" data-os-tab="cases"><span class="dk-ico">💼</span><span>केसेस</span></button><button type="button" class="cases-dock-tab ${activeOsTab === "calendar" ? "active" : ""}" data-os-tab="calendar"><span class="dk-ico">📅</span><span>कॅलेंडर</span></button><button type="button" class="cases-dock-tab ${activeOsTab === "sync" ? "active" : ""}" data-os-tab="sync"><span class="dk-ico">🔄</span><span>Sync</span></button><button type="button" class="cases-dock-tab ${activeOsTab === "tasks" ? "active" : ""}" data-os-tab="tasks"><span class="dk-ico">☑️</span><span>कामे</span></button><button type="button" class="cases-dock-tab ${activeOsTab === "reports" ? "active" : ""}" data-os-tab="reports"><span class="dk-ico">📄</span><span>PDF</span></button></div>
 ` : ""}
@@ -2400,10 +2401,12 @@ if (next) { next.focus(); next.setSelectionRange(pos, pos); }
 });
 const loadMoreBtn = shell.querySelector("#ccLoadMoreBtn") as HTMLElement | null;
 loadMoreBtn?.addEventListener("click", () => { casesVisibleLimit += 50; renderWorkspaceDom(false); });
+if (casesLoadMoreObserver) { casesLoadMoreObserver.disconnect(); casesLoadMoreObserver = null; }
 if (loadMoreBtn && typeof IntersectionObserver === "function") {
   const io = new IntersectionObserver((entries) => {
-    if (entries.some((e) => e.isIntersecting)) { io.disconnect(); casesVisibleLimit += 50; renderWorkspaceDom(false); }
+    if (entries.some((e) => e.isIntersecting)) { io.disconnect(); if (casesLoadMoreObserver === io) casesLoadMoreObserver = null; casesVisibleLimit += 50; renderWorkspaceDom(false); }
   }, { rootMargin: "280px" });
+  casesLoadMoreObserver = io;
   io.observe(loadMoreBtn);
 }
 shell.querySelector("#ccSearchClr")?.addEventListener("click", () => {

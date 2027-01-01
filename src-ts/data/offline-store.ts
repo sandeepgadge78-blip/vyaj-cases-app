@@ -78,6 +78,26 @@ export async function deleteCaseFromIdb(uid: string, caseId: string): Promise<bo
   });
 }
 
+export async function upsertCasesBatchInIdb(uid: string, changed: CourtCase[], deletedIds: string[] = [], lastSyncIso?: string, totalCaseCount?: number): Promise<boolean> {
+  const db = await openOfflineDb();
+  if (!db || !uid) return false;
+  return new Promise<boolean>((resolve) => {
+    try {
+      const tx = db.transaction([STORE_CASES, STORE_META], "readwrite");
+      const st = tx.objectStore(STORE_CASES);
+      for (const id of deletedIds) if (id) st.delete(`${uid}:${id}`);
+      for (const c of changed) {
+        if (!c?.id) continue;
+        if ((c as any).isDeleted || (c as any).deletedAt) st.delete(`${uid}:${c.id}`);
+        else st.put({ pk: `${uid}:${c.id}`, uid, id: c.id, updatedAt: String(c.updatedAt || ""), payload: c } as StoredCaseRow);
+      }
+      const syncIso = lastSyncIso || computeMaxUpdatedAt(changed) || new Date().toISOString();
+      tx.objectStore(STORE_META).put({ uid, lastSyncIso: syncIso, caseCount: typeof totalCaseCount === "number" ? totalCaseCount : changed.length, updatedAt: Date.now() } as SyncMetaRecord);
+      tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false);
+    } catch { resolve(false); }
+  });
+}
+
 export async function loadCasesFromIdb(uid: string): Promise<CourtCase[]> {
   const db = await openOfflineDb();
   if (!db || !uid) return [];
@@ -103,9 +123,14 @@ export async function getLastSyncMeta(uid: string): Promise<SyncMetaRecord | nul
   });
 }
 
-export function mergeDeltaCases(existing: CourtCase[], delta: CourtCase[]): CourtCase[] {
+export function mergeDeltaCases(existing: CourtCase[], delta: CourtCase[], deletedIds: string[] = []): CourtCase[] {
   const map = new Map<string, CourtCase>();
   for (const c of existing) if (c?.id) map.set(c.id, c);
-  for (const d of delta) if (d?.id) map.set(d.id, d);
+  for (const id of deletedIds) if (id) map.delete(id);
+  for (const d of delta) {
+    if (!d?.id) continue;
+    if ((d as any).isDeleted || (d as any).deletedAt) map.delete(d.id);
+    else map.set(d.id, d);
+  }
   return Array.from(map.values()).sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
 }

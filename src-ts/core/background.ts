@@ -16,8 +16,7 @@ function dispatchNext(): void {
   workerTimers.set(worker, setTimeout(() => { cleanup(); const i = poolWorkers.indexOf(worker); if (i >= 0) poolWorkers.splice(i, 1); try { worker.terminate(); } catch {} task.reject(new Error("Image worker timed out")); dispatchNext(); }, 30000));
   worker.onmessage = (e: MessageEvent) => { cleanup(); idleWorkers.push(worker); task.resolve(e.data as Uint8ClampedArray); dispatchNext(); };
   worker.onerror = (err) => { cleanup(); const i = poolWorkers.indexOf(worker); if (i >= 0) poolWorkers.splice(i, 1); try { worker.terminate(); } catch {} task.reject(err); dispatchNext(); };
-  const buf = task.data.byteOffset === 0 && task.data.byteLength === task.data.buffer.byteLength ? task.data.buffer : task.data.slice().buffer;
-  const payload = new Uint8ClampedArray(buf);
+  const payload = task.data.slice();
   worker.postMessage({ data: payload, opts: task.opts }, [payload.buffer]);
 }
 

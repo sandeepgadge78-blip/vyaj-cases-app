@@ -1,15 +1,10 @@
+import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
 import { syncCaseVasuliTotals } from "./vasuli-pro.js";
 const MR_MONTHS = ["जाने", "फेब्रु", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"];
 const fmtInr = (n) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
-export function getCurrentYm() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-export function getTodayIso() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+export function getCurrentYm() { return getIstTodayIso(0).slice(0, 7); }
+export function getTodayIso() { return getIstTodayIso(0); }
 export function fmtYmMr(ym) {
     const m = String(ym || "").match(/^(\d{4})-(\d{2})$/);
     return m ? `${MR_MONTHS[Math.max(0, Math.min(11, Number(m[2]) - 1))]} ${m[1]}` : ym || "-";
@@ -65,7 +60,7 @@ export function recalcCaseVasuliTotals(c, nextReceipts) {
 }
 export function computeMonthlyAndCourtStats(cases) {
     const curYm = getCurrentYm();
-    let monthlyTotal = 0, monthlyActiveCases = 0, courtPendingTotal = 0, courtPendingCases = 0, courtPendingMonths = 0;
+    let monthlyTotalP = 0n, monthlyActiveCases = 0, courtPendingTotalP = 0n, courtPendingCases = 0, courtPendingMonths = 0;
     const monthlyList = [];
     const courtList = [];
     for (const c of cases) {
@@ -73,9 +68,10 @@ export function computeMonthlyAndCourtStats(cases) {
             continue;
         const recs = getReceipts(c);
         const pendingRows = recs.filter((r) => r.status === "court_deposited" && Number(r.amount) > 0).sort((a, b) => (b.month || "").localeCompare(a.month || ""));
-        const pendingAmt = pendingRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-        if (pendingAmt > 0) {
-            courtPendingTotal += pendingAmt;
+        const pendingAmtP = pendingRows.reduce((s, r) => s + toPaise(Number(r.amount) || 0), 0n);
+        const pendingAmt = paiseToRupees(pendingAmtP);
+        if (pendingAmtP > 0n) {
+            courtPendingTotalP += pendingAmtP;
             courtPendingCases++;
             courtPendingMonths += pendingRows.length;
             courtList.push({ c, pendingAmt, rows: pendingRows });
@@ -83,7 +79,7 @@ export function computeMonthlyAndCourtStats(cases) {
         const rate = getEffectiveMonthlyRate(c), paused = isAutoSalaryPaused(c);
         if (rate > 0 && !isCaseClosedOrSettled(c)) {
             if (!paused) {
-                monthlyTotal += rate;
+                monthlyTotalP += toPaise(rate);
                 monthlyActiveCases++;
             }
             const curRow = recs.find((r) => r.month === curYm);
@@ -93,7 +89,7 @@ export function computeMonthlyAndCourtStats(cases) {
     }
     monthlyList.sort((a, b) => b.rate - a.rate);
     courtList.sort((a, b) => b.pendingAmt - a.pendingAmt);
-    return { monthlyTotal, monthlyActiveCases, courtPendingTotal, courtPendingCases, courtPendingMonths, monthlyList, courtList };
+    return { monthlyTotal: paiseToRupees(monthlyTotalP), monthlyActiveCases, courtPendingTotal: paiseToRupees(courtPendingTotalP), courtPendingCases, courtPendingMonths, monthlyList, courtList };
 }
 export function renderMonthlyAndCourtStripHtml(cases) {
     const st = computeMonthlyAndCourtStats(cases);

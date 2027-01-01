@@ -1,4 +1,5 @@
 import { processPixels } from "../core/background.js";
+import { isNativeAndroid, nativeOcrDevanagari } from "../core/native-bridge.js";
 const base='https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/';
 const mainHash='sha384-sfVIUNurWp6s9lXJDrPCvC2JDtjF871M0ER6b5/miQp0vmd0DMcYNG9T/P3JWHSk';
 const workerHash='sha384-r+v7valyP+Zngo8+Z4PXjhQQPVmnAGB76tYU0BRrtcyH5ueek2POzl/YQtvRmVBB';
@@ -164,6 +165,13 @@ await bounded(page.render({canvas,viewport:rotated}).promise,30000);
 releaseCanvas(proc);
 proc=await preprocessForOcr(canvas);
 signal?.throwIfAborted();
+if(isNativeAndroid()){
+try{
+const native=await bounded(nativeOcrDevanagari(proc.toDataURL("image/jpeg",0.88)),15000);
+const nt=(native?.text||"").trim(),nrw=countRealWords(nt);
+if(nt.length>=10&&nrw>=3)return {txt:nt,conf:92,rw:nrw,score:nrw*92};
+}catch{}
+}
 const {data}=await bounded(ocr.recognize(proc),22000);
 const t=(data?.text||"").trim(),c=Number(data?.confidence||0),rw=countRealWords(t);
 return {txt:t,conf:c,rw,score:rw*Math.max(20,c)};

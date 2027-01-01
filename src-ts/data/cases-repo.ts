@@ -8,7 +8,7 @@ import { requireAccount, stableJson, writeAtomicAuditLog } from "./account-image
 import { db, getUserPaths } from "../core/firebase.js";
 import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 import { sha256HexFast, getWebCrypto } from "../core/wasm-engine.js";
-import { saveCasesSnapshotToIdb, loadCasesFromIdb, upsertCaseInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
+import { saveCasesSnapshotToIdb, loadCasesFromIdb, upsertCaseInIdb, upsertCasesBatchInIdb, deleteCaseFromIdb, getLastSyncMeta, mergeDeltaCases } from "./offline-store.js";
 
 export type CaseTypeCode = "ni138" | "summary37" | "civil" | "execution" | "notice";
 
@@ -306,10 +306,20 @@ export async function listCourtCasesDelta(uid: string, existing?: CourtCase[]): 
   try {
     const snap = await caseCollection(uid).where("updatedAt", ">", meta.lastSyncIso).get({ source: "server" });
     if (getState().user !== owner) throw new Error("खाते बदलले आहे.");
-    const changed = snap.docs.map((doc: any) => normalizeCaseRecord({ ...doc.data(), id: doc.id }, doc.id));
-    if (!changed.length) return { cases: base, deltaCount: 0, usedDelta: true };
-    const merged = mergeDeltaCases(base, changed); void saveCasesSnapshotToIdb(uid, merged);
-    return { cases: merged, deltaCount: changed.length, usedDelta: true };
+    const deletedIds: string[] = [];
+    const changed: CourtCase[] = [];
+    let maxIso = "";
+    for (const doc of snap.docs) {
+      const raw = doc.data() || {};
+      const u = String(raw.updatedAt || "");
+      if (u && u > maxIso) maxIso = u;
+      if (raw.isDeleted || raw.deletedAt) deletedIds.push(doc.id);
+      else changed.push(normalizeCaseRecord({ ...raw, id: doc.id }, doc.id));
+    }
+    if (!changed.length && !deletedIds.length) return { cases: base, deltaCount: 0, usedDelta: true };
+    const merged = mergeDeltaCases(base, changed, deletedIds);
+    void upsertCasesBatchInIdb(uid, changed, deletedIds, maxIso || undefined, merged.length);
+    return { cases: merged, deltaCount: changed.length + deletedIds.length, usedDelta: true };
   } catch { const full = await listCourtCases(uid); return { cases: full, deltaCount: full.length, usedDelta: false }; }
 }
 
@@ -1401,11 +1411,22 @@ export function getEffectivePrincipal(c: CourtCase): number {
 }
 export function getCaseFees(c: CourtCase): { adv: number; bSum: number; bDec: number; otherExp: number; totalExp: number } {
   const lm = (c.legalMeta || {}) as Record<string, unknown>;
-  const adv = typeof c.advocateFeeAgreed === "number" ? c.advocateFeeAgreed : DEFAULT_ADVOCATE_FEE;
-  const bSum = Number(lm.bailiffSummonsFee || 0);
-  const bDec = Number(lm.bailiffDecreeFee || 0);
-  const otherExp = Number(c.expensesTotal || 0);
-  return { adv, bSum, bDec, otherExp, totalExp: adv + bSum + bDec + otherExp };
+  const advP = toPaise(typeof c.advocateFeeAgreed === "number" && c.advocateFeeAgreed > 0 ? c.advocateFeeAgreed : 0);
+  const bSumP = toPaise(Math.max(0, Number(lm.bailiffSummonsFee || 0) || 0));
+  const bDecP = toPaise(Math.max(0, Number(lm.bailiffDecreeFee || 0) || 0));
+  const rawExpP = toPaise(Math.max(0, Number(c.expensesTotal || 0) || 0));
+  let advLedgerP = 0n, bailiffLedgerP = 0n;
+  for (const e of c.ledgerEntries || []) {
+    if (!e || e.kind !== "expense") continue;
+    const tag = `${String((e as any).category || "")} ${String(e.note || "")}`;
+    if (/advocate|वकील/i.test(tag)) advLedgerP += toPaise(Math.max(0, Number(e.amount || 0) || 0));
+    else if (/bailiff|बेलिफ/i.test(tag)) bailiffLedgerP += toPaise(Math.max(0, Number(e.amount || 0) || 0));
+  }
+  const bailiffTotalP = bSumP + bDecP;
+  const overlapP = (advLedgerP < advP ? advLedgerP : advP) + (bailiffLedgerP < bailiffTotalP ? bailiffLedgerP : bailiffTotalP);
+  const otherExpP = rawExpP > overlapP ? rawExpP - overlapP : 0n;
+  const totalExpP = advP + bailiffTotalP + otherExpP;
+  return { adv: paiseToRupees(advP), bSum: paiseToRupees(bSumP), bDec: paiseToRupees(bDecP), otherExp: paiseToRupees(otherExpP), totalExp: paiseToRupees(totalExpP) };
 }
 export function getMissingCaseFields(c: CourtCase): string[] {
   if (isCaseClosedOrWithdrawn(c)) return [];
@@ -1619,7 +1640,7 @@ export function computeCourtInterestPaise(
   }
   const days = Math.floor((eMs - sMs) / 86400000);
   const bps = BigInt(Math.round(annualPct * 100));
-  const interestPaise = (pPaise * bps * BigInt(days)) / 3650000n;
+  const interestPaise = (pPaise * bps * BigInt(days) + 1825000n) / 3650000n;
   return { days, interestPaise, totalPaise: pPaise + interestPaise };
 }
 

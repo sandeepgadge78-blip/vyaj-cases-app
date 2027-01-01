@@ -116,30 +116,37 @@ export function computeOrder21Rule1Schedule(params: { principal: number; courtCo
 }
 export function buildMonthlyPayoffSchedule(openingBalance: number, principalForSimple: number, ratePct: number, monthlyPayment: number, startIso: string, maxMonths = 24, mode: InterestCalcMode = "simple"): { rows: MonthlyProjectionRow[]; monthsToClear: number | null; neverClears: boolean; totalFutureInterest: number } {
   const rows: MonthlyProjectionRow[] = [];
-  let bal = Math.max(0, openingBalance);
-  const pay = Math.max(0, monthlyPayment);
-  const baseDate = startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? new Date(`${startIso}T00:00:00`) : new Date();
-  const monthlySimple = (Math.max(0, principalForSimple) * Math.max(0, ratePct)) / 1200;
+  let balP = toPaise(Math.max(0, openingBalance));
+  const payP = toPaise(Math.max(0, monthlyPayment));
+  const prinSimpleP = toPaise(Math.max(0, principalForSimple));
+  const rateBps = BigInt(Math.round(Math.max(0, ratePct) * 100));
+  const baseDate = startIso && /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? new Date(`${startIso}T00:00:00Z`) : new Date();
+  const monthlySimpleP = rateBps > 0n ? (prinSimpleP * rateBps + 60000n) / 120000n : 0n;
   const monthlyCompRate = ratePct > 0 ? Math.pow(1 + ratePct / 100, 1 / 12) - 1 : 0;
-  const firstMonthInt = ratePct > 0 ? (mode === "compound_yearly" ? bal * monthlyCompRate : Math.min(monthlySimple, (bal * ratePct) / 1200)) : 0;
-  const neverClears = pay > 0 && ratePct > 0 && pay <= firstMonthInt && bal > pay;
-  let totalFutureInterest = 0, monthsToClear: number | null = bal <= 0 ? 0 : null;
-  const limit = pay > 0 ? Math.min(120, Math.max(maxMonths, 60)) : maxMonths;
-
-  for (let i = 1; i <= limit && bal > 0.5; i++) {
-    const dt = new Date(baseDate.getFullYear(), baseDate.getMonth() + i, 1);
-    const label = dt.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
-    const mInt = ratePct > 0 ? (mode === "compound_yearly" ? bal * monthlyCompRate : Math.min(monthlySimple, (bal * ratePct) / 1200)) : 0;
-    totalFutureInterest += mInt;
-    const due = bal + mInt;
-    const actualPay = pay > 0 ? Math.min(due, pay) : 0;
-    const closing = Math.max(0, due - actualPay);
-    if (rows.length < maxMonths) rows.push({ monthNo: i, monthLabel: label, openingBalance: bal, monthlyInterest: mInt, payment: actualPay, closingBalance: closing });
-    bal = closing;
-    if (bal <= 0.5 && monthsToClear === null) { monthsToClear = i; break; }
+  const calcMonthIntP = (curBalP: bigint): bigint => {
+    if (rateBps <= 0n || curBalP <= 0n) return 0n;
+    if (mode === "compound_yearly") return BigInt(Math.round(Number(curBalP) * monthlyCompRate));
+    const balIntP = (curBalP * rateBps + 60000n) / 120000n;
+    return monthlySimpleP < balIntP ? monthlySimpleP : balIntP;
+  };
+  const firstMonthIntP = calcMonthIntP(balP);
+  const neverClears = payP > 0n && rateBps > 0n && payP <= firstMonthIntP && balP > payP;
+  let totalFutureIntP = 0n, monthsToClear: number | null = balP <= 0n ? 0 : null;
+  const limit = payP > 0n ? Math.min(120, Math.max(maxMonths, 60)) : maxMonths;
+  for (let i = 1; i <= limit && balP > 50n; i++) {
+    const dt = new Date(Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth() + i, 1));
+    const label = dt.toLocaleDateString("en-IN", { month: "short", year: "numeric", timeZone: "UTC" });
+    const mIntP = calcMonthIntP(balP);
+    totalFutureIntP += mIntP;
+    const dueP = balP + mIntP;
+    const actualPayP = payP > 0n ? (dueP < payP ? dueP : payP) : 0n;
+    const closingP = dueP > actualPayP ? dueP - actualPayP : 0n;
+    if (rows.length < maxMonths) rows.push({ monthNo: i, monthLabel: label, openingBalance: paiseToRupees(balP), monthlyInterest: paiseToRupees(mIntP), payment: paiseToRupees(actualPayP), closingBalance: paiseToRupees(closingP) });
+    balP = closingP;
+    if (balP <= 50n && monthsToClear === null) { monthsToClear = i; break; }
     if (neverClears && i >= 12) break;
   }
-  return { rows, monthsToClear, neverClears, totalFutureInterest };
+  return { rows, monthsToClear, neverClears, totalFutureInterest: paiseToRupees(totalFutureIntP) };
 }
 
 export function getCaseDecreeSummary(c: CourtCase, asOfDate = getTodayIso()): DecreeCalcResult {

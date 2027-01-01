@@ -31,6 +31,7 @@ import java.io.FileOutputStream;
 
 @CapacitorPlugin(name = "VyajNative")
 public class VyajNativePlugin extends Plugin {
+    private static final int MAX_BITMAP_DIM = 2048;
     private TextRecognizer devanagariRecognizer;
 
     private synchronized TextRecognizer getRecognizer() {
@@ -40,13 +41,35 @@ public class VyajNativePlugin extends Plugin {
         return devanagariRecognizer;
     }
 
+    @Override
+    protected void handleOnDestroy() {
+        synchronized (this) {
+            if (devanagariRecognizer != null) {
+                try { devanagariRecognizer.close(); } catch (Exception ignored) {}
+                devanagariRecognizer = null;
+            }
+        }
+        super.handleOnDestroy();
+    }
+
+    private static Bitmap decodeBoundedBitmap(byte[] bytes, int maxDim) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+        int sample = 1;
+        while ((bounds.outWidth / sample) > maxDim || (bounds.outHeight / sample) > maxDim) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+    }
+
     @PluginMethod
     public void ocrDevanagari(PluginCall call) {
         String b64 = call.getString("base64Image", "");
         if (b64 == null || b64.isEmpty()) { call.reject("Missing base64Image"); return; }
         try {
             byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
-            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            Bitmap bmp = decodeBoundedBitmap(bytes, MAX_BITMAP_DIM);
             if (bmp == null) { call.reject("Invalid image"); return; }
             InputImage image = InputImage.fromBitmap(bmp, 0);
             getRecognizer().process(image)
@@ -83,8 +106,12 @@ public class VyajNativePlugin extends Plugin {
                 int count = renderer.getPageCount();
                 if (pageIndex < 0 || pageIndex >= count) { call.reject("Invalid pageIndex"); return; }
                 try (PdfRenderer.Page page = renderer.openPage(pageIndex)) {
-                    int w = Math.max(1, (int) Math.round(page.getWidth() * scale));
-                    int h = Math.max(1, (int) Math.round(page.getHeight() * scale));
+                    double safeScale = Math.max(0.5, Math.min(scale, 3.0));
+                    int rawW = Math.max(1, (int) Math.round(page.getWidth() * safeScale));
+                    int rawH = Math.max(1, (int) Math.round(page.getHeight() * safeScale));
+                    double clamp = Math.min(1.0, (double) MAX_BITMAP_DIM / Math.max(rawW, rawH));
+                    int w = Math.max(1, (int) Math.round(rawW * clamp));
+                    int h = Math.max(1, (int) Math.round(rawH * clamp));
                     Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                     Canvas canvas = new Canvas(bmp);
                     canvas.drawColor(Color.WHITE);
@@ -110,9 +137,12 @@ public class VyajNativePlugin extends Plugin {
     @PluginMethod
     public void setSecureScreen(PluginCall call) {
         boolean enabled = call.getBoolean("enabled", false);
-        getActivity().runOnUiThread(() -> {
-            if (enabled) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        FragmentActivity activity = getActivity();
+        if (activity == null) { call.reject("Activity unavailable"); return; }
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.getWindow() == null) { call.reject("Window unavailable"); return; }
+            if (enabled) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
             JSObject res = new JSObject();
             res.put("ok", true);
             call.resolve(res);

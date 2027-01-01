@@ -1,4 +1,5 @@
 import { loadTesseractOnDemand } from "./ocr-scanner.js";
+import { isNativeAndroid, nativeOcrDevanagari } from "../core/native-bridge.js";
 const PDFJS_BASE = "https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/build/";
 const DEV_DIGITS = { "०": "0", "१": "1", "२": "2", "३": "3", "४": "4", "५": "5", "६": "6", "७": "7", "८": "8", "९": "9" };
 export function toLatinDigits(s) {
@@ -135,54 +136,126 @@ async function loadPdfJsOnDemand() {
     g.pdfjsLib = lib;
     return lib;
 }
-export async function extractPagesFromPdfFile(file, maxPages = 10) {
+export async function extractPagesFromPdfFile(file, maxPages = 25) {
     const lib = await loadPdfJsOnDemand();
-    const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
-    const total = Math.min(pdf.numPages || 1, maxPages);
+    const task = lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) });
+    const pdf = await task.promise;
+    const totalPages = Number(pdf.numPages || 1);
+    const total = Math.min(totalPages, maxPages);
     const pageImages = [];
     let embeddedText = "";
-    for (let p = 1; p <= total; p++) {
-        const page = await pdf.getPage(p);
+    try {
+        for (let p = 1; p <= total; p++) {
+            const page = await pdf.getPage(p);
+            const c = document.createElement("canvas");
+            try {
+                try {
+                    const tc = await page.getTextContent();
+                    const txt = (tc.items || []).map((it) => it.str || "").join(" ").trim();
+                    if (txt)
+                        embeddedText += `\n--- Page ${p} ---\n${txt}`;
+                }
+                catch { }
+                const vp = page.getViewport({ scale: 1.5 });
+                c.width = Math.round(vp.width);
+                c.height = Math.round(vp.height);
+                await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+                pageImages.push(c.toDataURL("image/jpeg", 0.78));
+            }
+            finally {
+                c.width = 1;
+                c.height = 1;
+                try {
+                    page.cleanup();
+                }
+                catch { }
+            }
+        }
+    }
+    finally {
         try {
-            const tc = await page.getTextContent();
-            const txt = (tc.items || []).map((it) => it.str || "").join(" ").trim();
-            if (txt)
-                embeddedText += `\n--- Page ${p} ---\n${txt}`;
+            await pdf.destroy?.();
         }
         catch { }
-        const vp = page.getViewport({ scale: 1.5 });
-        const c = document.createElement("canvas");
-        c.width = Math.round(vp.width);
-        c.height = Math.round(vp.height);
-        await page.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
-        pageImages.push(c.toDataURL("image/jpeg", 0.78));
+        try {
+            await task.destroy?.();
+        }
+        catch { }
     }
-    return { pageImages, embeddedText };
+    return { pageImages, embeddedText, totalPages, truncated: totalPages > total };
+}
+async function recognizeCanvasText(canvas, worker, T, onProgress) {
+    if (isNativeAndroid()) {
+        try {
+            const native = await nativeOcrDevanagari(canvas.toDataURL("image/jpeg", 0.88));
+            if (native?.text && native.text.trim().length >= 8)
+                return native.text;
+        }
+        catch { }
+    }
+    if (worker) {
+        const res = await worker.recognize(canvas);
+        return String(res?.data?.text || "");
+    }
+    const res = await T.recognize(canvas, "mar+eng", onProgress ? { logger: (m) => { if (m?.status === "recognizing text" && typeof m.progress === "number")
+            onProgress(`🔍 मराठी + English वाचत आहे: ${Math.round(m.progress * 100)}%`); } } : undefined);
+    return String(res?.data?.text || "");
 }
 export async function runBilingualOcrOnSource(source, onProgress) {
     if (typeof source !== "string" && (/\.pdf$/i.test(source.name) || source.type === "application/pdf")) {
         onProgress?.("📄 PDF पाने तयार होत आहेत...");
-        const { pageImages, embeddedText } = await extractPagesFromPdfFile(source, 10);
+        const { pageImages, embeddedText, totalPages, truncated } = await extractPagesFromPdfFile(source, 25);
+        if (truncated)
+            onProgress?.(`⚠️ PDF मध्ये ${totalPages} पाने आहेत; पहिली ${pageImages.length} पाने वाचली जात आहेत.`);
         if (embeddedText.replace(/\s+/g, "").length > 40)
             return { text: embeddedText, pageImages };
-        const T = await loadTesseractOnDemand();
+        const T = isNativeAndroid() ? null : await loadTesseractOnDemand();
+        let worker = null;
+        if (T && typeof T.createWorker === "function") {
+            try {
+                worker = await T.createWorker("mar+eng");
+            }
+            catch {
+                worker = null;
+            }
+        }
         let fullText = embeddedText;
-        const scanCount = Math.min(pageImages.length, 4);
-        for (let i = 0; i < scanCount; i++) {
-            onProgress?.(`🔍 मराठी + English OCR: पान ${i + 1}/${scanCount}...`);
-            const { canvas } = await enhanceImageToCanvas(pageImages[i], 1500);
-            const res = await T.recognize(canvas, "mar+eng");
-            fullText += `\n--- Page ${i + 1} ---\n${res?.data?.text || ""}`;
+        try {
+            for (let i = 0; i < pageImages.length; i++) {
+                onProgress?.(`🔍 मराठी + English OCR: पान ${i + 1}/${pageImages.length}...`);
+                const { canvas } = await enhanceImageToCanvas(pageImages[i], 1500);
+                try {
+                    const fallbackT = T || await loadTesseractOnDemand();
+                    fullText += `\n--- Page ${i + 1} ---\n${await recognizeCanvasText(canvas, worker, fallbackT)}`;
+                }
+                finally {
+                    canvas.width = 1;
+                    canvas.height = 1;
+                }
+            }
+        }
+        finally {
+            try {
+                await worker?.terminate?.();
+            }
+            catch { }
         }
         return { text: fullText, pageImages };
     }
     onProgress?.("✨ फोटो स्पष्ट करून मराठी + English OCR सुरू...");
     const { canvas, previewDataUrl } = await enhanceImageToCanvas(source, 1700);
-    const T = await loadTesseractOnDemand();
-    const res = await T.recognize(canvas, "mar+eng", {
-        logger: (m) => { if (m?.status === "recognizing text" && typeof m.progress === "number")
-            onProgress?.(`🔍 मराठी + English वाचत आहे: ${Math.round(m.progress * 100)}%`); }
-    });
-    return { text: String(res?.data?.text || ""), pageImages: [previewDataUrl] };
+    try {
+        if (isNativeAndroid()) {
+            const native = await nativeOcrDevanagari(canvas.toDataURL("image/jpeg", 0.88));
+            if (native?.text && native.text.trim().length >= 8)
+                return { text: native.text, pageImages: [previewDataUrl] };
+        }
+        const T = await loadTesseractOnDemand();
+        return { text: await recognizeCanvasText(canvas, null, T, onProgress), pageImages: [previewDataUrl] };
+    }
+    finally {
+        canvas.width = 1;
+        canvas.height = 1;
+    }
 }
 export function installLicenseModalBilingualEnhancer() { }

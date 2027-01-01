@@ -255,8 +255,7 @@ export async function downloadCleanEnhancedPage(file: File, kind: string, pageNu
     const ctx = srcCanvas.getContext("2d")!;
     const img = ctx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
     const out = await processPixels(img.data, { width: srcCanvas.width, height: srcCanvas.height, deep: true });
-    img.data.set(out);
-    ctx.putImageData(img, 0, 0);
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(out), srcCanvas.width, srcCanvas.height), 0, 0);
     const url = srcCanvas.toDataURL("image/png");
     const a = document.createElement("a");
     a.href = url;

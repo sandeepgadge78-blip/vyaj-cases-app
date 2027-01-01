@@ -1,5 +1,3 @@
-import { Capacitor } from '@capacitor/core';
-import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import { installLicenseModalBilingualEnhancer } from "./features/bilingual-ocr-engine.js";
 import { loadMasterProfile, applyMasterProfileBranding, renderDrawerProfileCardHtml, openMasterProfileModal, shareDigitalVisitingCard, resetMasterProfileSession } from "./features/master-profile.js";
 import { requireVaultAccess, resetVaultLockSession, loadVaultLockConfig, lockVaultNow, openVaultSecuritySettingsModal } from "./features/vault-lock-pro.js";
@@ -19,6 +17,7 @@ const $ = (id) => document.getElementById(id);
 const APP_VERSION = "v3.1.0";
 const THEME_KEY = "vcp_theme_v2";
 let cachedCases = [];
+let casesHydratedUid = "";
 function getSavedTheme() {
     try {
         return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
@@ -317,8 +316,8 @@ function renderHomeDashboard() {
     $("qaCauseList")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCauseListProModal(cachedCases); });
     $("qaDirectory")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openAdvocateDirectoryModal(cachedCases); });
     $("qaTimeline")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); void mod.openCaseTimelineModal(cachedCases); });
-    $("qaBooks")?.addEventListener("click", async () => { const mod = await import("./features/books.js"); mod.openStatutoryBooksWorkspace(cachedCases, "balance"); });
-    $("qaVault")?.addEventListener("click", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); });
+    $("qaBooks")?.addEventListener("click", async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "books", async () => { const mod = await import("./features/books.js"); mod.openStatutoryBooksWorkspace(cachedCases, "balance"); }); });
+    $("qaVault")?.addEventListener("click", async () => { const uid = getState().user?.uid || ""; await requireVaultAccess(uid, "docs", async () => { const mod = await import("./features/cases-vault.js"); mod.openBackupVaultModal(refreshHomeData); }); });
     $("qaLegalRef")?.addEventListener("click", async () => { const mod = await import("./features/cases-suite.js"); mod.openLegalReadyReckonerModal(); });
 }
 async function refreshHomeData(initial) {
@@ -330,6 +329,7 @@ async function refreshHomeData(initial) {
         const rows = initial || await listCourtCases(uid);
         if (session !== getState().user)
             return;
+        casesHydratedUid = uid;
         cachedCases = rows.filter(c => !c.duplicateOf && !c.userClosed);
     }
     catch (e) {
@@ -371,8 +371,11 @@ async function handleLaunchShortcutOrShare() {
             void mod.openCnrQrScannerModal(cachedCases, "", onUpdated);
         }
         else if (action === "vault") {
-            const mod = await import("./features/cases-vault.js");
-            void mod.openBackupVaultModal(() => void refreshHomeData());
+            const uid = getState().user?.uid || "";
+            void requireVaultAccess(uid, "docs", async () => {
+                const mod = await import("./features/cases-vault.js");
+                void mod.openBackupVaultModal(() => void refreshHomeData());
+            });
         }
         else if (action === "calc") {
             const mod = await import("./features/cases-suite.js");
@@ -386,16 +389,6 @@ function wireEvents() {
     window.addEventListener("offline", updateNetBadge);
     updateNetBadge();
     $("menuOpenBtn")?.addEventListener("click", openSideDrawer);
-    const patchCasesMenuBtn = () => {
-        const btn = document.querySelector("#courtCasesWorkspace .cos-back-btn");
-        if (btn && btn.dataset.vcpMenuHook !== "1") {
-            btn.dataset.vcpMenuHook = "1";
-            btn.textContent = "☰";
-            btn.setAttribute("aria-label", "मुख्य मेन्यू");
-            btn.setAttribute("title", "मुख्य मेन्यू");
-        }
-    };
-    new MutationObserver(patchCasesMenuBtn).observe(document.body, { childList: true, subtree: true });
     document.addEventListener("click", (ev) => {
         const target = ev.target;
         if (target?.closest?.("#courtCasesWorkspace .cos-back-btn")) {
@@ -415,6 +408,7 @@ function wireEvents() {
         const next = !getState().ui.hideAmounts;
         setState({ ui: { hideAmounts: next } });
         document.body.classList.toggle("vcp-privacy-blur", next);
+        void nativeSetSecureScreen(next);
         renderHomeDashboard();
         showToast(next ? "🙈 Privacy Mode चालू (रकमा लपवल्या)" : "👁️ Privacy Mode बंद", "ok");
     });
@@ -437,7 +431,10 @@ function wireEvents() {
         (await import("./features/cases-suite.js")).openSmartAlertsModal(cachedCases);
     });
     $("bannerBackupBtn")?.addEventListener("click", async () => {
-        (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData());
+        const uid = getState().user?.uid || "";
+        await requireVaultAccess(uid, "docs", async () => {
+            (await import("./features/cases-vault.js")).openBackupVaultModal(() => void refreshHomeData());
+        });
     });
     $("emailLoginForm")?.addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -458,8 +455,9 @@ function wireEvents() {
     $("googleLoginBtn")?.addEventListener("click", async () => {
         setAuthMsg("Google Sign-In सुरू आहे...");
         try {
-            if (Capacitor.isNativePlatform()) {
-                const res = await FirebaseAuthentication.signInWithGoogle();
+            const cap = window.Capacitor;
+            if (cap?.isNativePlatform?.() && cap?.Plugins?.FirebaseAuthentication) {
+                const res = await cap.Plugins.FirebaseAuthentication.signInWithGoogle();
                 const idToken = res.credential?.idToken;
                 if (!idToken)
                     throw new Error('Google ID token मिळाला नाही.');
@@ -521,6 +519,7 @@ async function boot() {
         resetMasterProfileSession();
         terminateImageWorkerPool();
         cachedCases = [];
+        casesHydratedUid = "";
         if (getState().user) {
             const old = await import("./features/cases.js");
             if (version !== authVersion)
@@ -536,6 +535,7 @@ async function boot() {
         $("splashScreen")?.classList.add("hidden");
         if (!u) {
             cachedCases = [];
+            casesHydratedUid = "";
             setState({ user: null });
             $("appShell")?.classList.add("hidden");
             $("authScreen")?.classList.remove("hidden");
@@ -560,7 +560,8 @@ async function boot() {
             finally {
                 $("splashScreen")?.classList.add("hidden");
             }
-            void refreshHomeData();
+            if (casesHydratedUid !== u.uid)
+                void refreshHomeData();
             void handleLaunchShortcutOrShare();
         };
         if (isPinEnabled() && !isUnlockedInSession()) {

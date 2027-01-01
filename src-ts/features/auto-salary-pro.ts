@@ -1,4 +1,5 @@
 import type { CourtCase } from "../data/cases-repo.js";
+import { getIstTodayIso, toPaise, paiseToRupees } from "../core/ledger-v16.js";
 import { esc, openModal, closeModal, showToast } from "../ui/dom-utils.js";
 import { syncCaseVasuliTotals } from "./vasuli-pro.js";
 
@@ -17,15 +18,8 @@ export interface AutoSalaryReceipt {
 const MR_MONTHS = ["जाने", "फेब्रु", "मार्च", "एप्रिल", "मे", "जून", "जुलै", "ऑग", "सप्टें", "ऑक्टो", "नोव्हें", "डिसें"];
 const fmtInr = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 
-export function getCurrentYm(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-export function getTodayIso(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+export function getCurrentYm(): string { return getIstTodayIso(0).slice(0, 7); }
+export function getTodayIso(): string { return getIstTodayIso(0); }
 
 export function fmtYmMr(ym?: string): string {
   const m = String(ym || "").match(/^(\d{4})-(\d{2})$/);
@@ -78,22 +72,19 @@ export function recalcCaseVasuliTotals(c: CourtCase, nextReceipts: AutoSalaryRec
 
 export function computeMonthlyAndCourtStats(cases: CourtCase[]) {
   const curYm = getCurrentYm();
-  let monthlyTotal = 0, monthlyActiveCases = 0, courtPendingTotal = 0, courtPendingCases = 0, courtPendingMonths = 0;
+  let monthlyTotalP = 0n, monthlyActiveCases = 0, courtPendingTotalP = 0n, courtPendingCases = 0, courtPendingMonths = 0;
   const monthlyList: Array<{ c: CourtCase; rate: number; paused: boolean; curStatus: string; pendingAmt: number; pendingCount: number; missedStreak: number }> = [];
   const courtList: Array<{ c: CourtCase; pendingAmt: number; rows: AutoSalaryReceipt[] }> = [];
-
   for (const c of cases) {
     if (c.duplicateOf) continue;
     const recs = getReceipts(c);
     const pendingRows = recs.filter((r) => r.status === "court_deposited" && Number(r.amount) > 0).sort((a, b) => (b.month || "").localeCompare(a.month || ""));
-    const pendingAmt = pendingRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-    if (pendingAmt > 0) {
-      courtPendingTotal += pendingAmt; courtPendingCases++; courtPendingMonths += pendingRows.length;
-      courtList.push({ c, pendingAmt, rows: pendingRows });
-    }
+    const pendingAmtP = pendingRows.reduce((s, r) => s + toPaise(Number(r.amount) || 0), 0n);
+    const pendingAmt = paiseToRupees(pendingAmtP);
+    if (pendingAmtP > 0n) { courtPendingTotalP += pendingAmtP; courtPendingCases++; courtPendingMonths += pendingRows.length; courtList.push({ c, pendingAmt, rows: pendingRows }); }
     const rate = getEffectiveMonthlyRate(c), paused = isAutoSalaryPaused(c);
     if (rate > 0 && !isCaseClosedOrSettled(c)) {
-      if (!paused) { monthlyTotal += rate; monthlyActiveCases++; }
+      if (!paused) { monthlyTotalP += toPaise(rate); monthlyActiveCases++; }
       const curRow = recs.find((r) => r.month === curYm);
       const recent = [...recs].sort((a, b) => (b.month || "").localeCompare(a.month || "")).slice(0, 2);
       monthlyList.push({ c, rate, paused, curStatus: curRow ? curRow.status : "not_added", pendingAmt, pendingCount: pendingRows.length, missedStreak: recent.filter((r) => r.status === "carried_forward").length });
@@ -101,7 +92,7 @@ export function computeMonthlyAndCourtStats(cases: CourtCase[]) {
   }
   monthlyList.sort((a, b) => b.rate - a.rate);
   courtList.sort((a, b) => b.pendingAmt - a.pendingAmt);
-  return { monthlyTotal, monthlyActiveCases, courtPendingTotal, courtPendingCases, courtPendingMonths, monthlyList, courtList };
+  return { monthlyTotal: paiseToRupees(monthlyTotalP), monthlyActiveCases, courtPendingTotal: paiseToRupees(courtPendingTotalP), courtPendingCases, courtPendingMonths, monthlyList, courtList };
 }
 
 export function renderMonthlyAndCourtStripHtml(cases: CourtCase[]): string {

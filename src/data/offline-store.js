@@ -96,6 +96,35 @@ export async function deleteCaseFromIdb(uid, caseId) {
         }
     });
 }
+export async function upsertCasesBatchInIdb(uid, changed, deletedIds = [], lastSyncIso, totalCaseCount) {
+    const db = await openOfflineDb();
+    if (!db || !uid)
+        return false;
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction([STORE_CASES, STORE_META], "readwrite");
+            const st = tx.objectStore(STORE_CASES);
+            for (const id of deletedIds)
+                if (id)
+                    st.delete(`${uid}:${id}`);
+            for (const c of changed) {
+                if (!c?.id)
+                    continue;
+                if (c.isDeleted || c.deletedAt)
+                    st.delete(`${uid}:${c.id}`);
+                else
+                    st.put({ pk: `${uid}:${c.id}`, uid, id: c.id, updatedAt: String(c.updatedAt || ""), payload: c });
+            }
+            const syncIso = lastSyncIso || computeMaxUpdatedAt(changed) || new Date().toISOString();
+            tx.objectStore(STORE_META).put({ uid, lastSyncIso: syncIso, caseCount: typeof totalCaseCount === "number" ? totalCaseCount : changed.length, updatedAt: Date.now() });
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+        }
+        catch {
+            resolve(false);
+        }
+    });
+}
 export async function loadCasesFromIdb(uid) {
     const db = await openOfflineDb();
     if (!db || !uid)
@@ -127,13 +156,21 @@ export async function getLastSyncMeta(uid) {
         }
     });
 }
-export function mergeDeltaCases(existing, delta) {
+export function mergeDeltaCases(existing, delta, deletedIds = []) {
     const map = new Map();
     for (const c of existing)
         if (c?.id)
             map.set(c.id, c);
-    for (const d of delta)
-        if (d?.id)
+    for (const id of deletedIds)
+        if (id)
+            map.delete(id);
+    for (const d of delta) {
+        if (!d?.id)
+            continue;
+        if (d.isDeleted || d.deletedAt)
+            map.delete(d.id);
+        else
             map.set(d.id, d);
+    }
     return Array.from(map.values()).sort((a, b) => a.status !== b.status ? (a.status === "active" ? -1 : 1) : (a.nextHearingDate || "9999-12-31").localeCompare(b.nextHearingDate || "9999-12-31"));
 }
