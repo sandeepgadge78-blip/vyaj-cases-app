@@ -5,6 +5,7 @@ import { resetPoaSession } from "./features/poa-vault.js";
 import { clearGeminiSession } from "./core/pdf-ai-pro.js";
 import { terminateImageWorkerPool } from "./core/background.js";
 import { nativeSetSecureScreen } from "./core/native-bridge.js";
+import { installErrorMonitor } from "./core/error-monitor.js";
 import { auth, initOfflinePersistence } from "./core/firebase.js";
 import { getState, setState } from "./core/store.js";
 import { formatPaiseInr, toPaise } from "./core/ledger-v16.js";
@@ -572,6 +573,7 @@ async function boot() {
         }
     });
 }
+installErrorMonitor();
 installLicenseModalBilingualEnhancer();
 void boot();
 void import("./ui/marathi-assist.js").then((m) => m.initMarathiAssist()).catch(() => { });

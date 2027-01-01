@@ -1,5 +1,6 @@
 const TOKEN_SPLIT_RE = /[\s,.;:/\\|()[\]{}<>"'`~!@#$%^&*+=?\-—–]+/;
-const normalizeText = (raw) => String(raw || "").normalize("NFKC").toLowerCase().replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ").trim();
+const DEV_DIGITS = { "०": "0", "१": "1", "२": "2", "३": "3", "४": "4", "५": "5", "६": "6", "७": "7", "८": "8", "९": "9" };
+const normalizeText = (raw) => String(raw || "").normalize("NFKC").replace(/[०-९]/g, (d) => DEV_DIGITS[d] ?? d).toLowerCase().replace(/[\u200B-\u200D\uFEFF\u00A0]/g, " ").trim();
 const normalizeCompact = (raw) => normalizeText(raw).replace(/[^a-z0-9\u0900-\u097F]/g, "");
 function extractTokens(c) {
     const parts = [
@@ -30,7 +31,7 @@ function extractTokens(c) {
             exactKeys.add(`cno:${k}`);
     }
     if (c.mobile) {
-        const d = String(c.mobile).replace(/\D/g, "");
+        const d = normalizeText(String(c.mobile)).replace(/\D/g, "");
         if (d.length >= 10)
             exactKeys.add(`mob:${d.slice(-10)}`);
     }
@@ -38,6 +39,7 @@ function extractTokens(c) {
 }
 export class CaseSearchIndex {
     tokenToIds = new Map();
+    prefixToTokens = new Map();
     idToTokens = new Map();
     exactToIds = new Map();
     idToExact = new Map();
@@ -46,8 +48,45 @@ export class CaseSearchIndex {
     sourceRef = null;
     sourceLen = -1;
     get size() { return this.idToCase.size; }
+    addTokenPrefix(tok) {
+        const p2 = tok.slice(0, 2);
+        let b2 = this.prefixToTokens.get(p2);
+        if (!b2) {
+            b2 = new Set();
+            this.prefixToTokens.set(p2, b2);
+        }
+        b2.add(tok);
+        if (tok.length >= 3) {
+            const p3 = tok.slice(0, 3);
+            let b3 = this.prefixToTokens.get(p3);
+            if (!b3) {
+                b3 = new Set();
+                this.prefixToTokens.set(p3, b3);
+            }
+            b3.add(tok);
+        }
+    }
+    removeTokenPrefix(tok) {
+        const p2 = tok.slice(0, 2);
+        const b2 = this.prefixToTokens.get(p2);
+        if (b2) {
+            b2.delete(tok);
+            if (!b2.size)
+                this.prefixToTokens.delete(p2);
+        }
+        if (tok.length >= 3) {
+            const p3 = tok.slice(0, 3);
+            const b3 = this.prefixToTokens.get(p3);
+            if (b3) {
+                b3.delete(tok);
+                if (!b3.size)
+                    this.prefixToTokens.delete(p3);
+            }
+        }
+    }
     clear() {
         this.tokenToIds.clear();
+        this.prefixToTokens.clear();
         this.idToTokens.clear();
         this.exactToIds.clear();
         this.idToExact.clear();
@@ -69,6 +108,21 @@ export class CaseSearchIndex {
             return;
         this.rebuild(cases);
     }
+    syncDelta(changed, deletedIds = []) {
+        for (const id of deletedIds)
+            if (id)
+                this.remove(id);
+        for (const c of changed) {
+            if (!c?.id)
+                continue;
+            if (c.isDeleted || c.deletedAt)
+                this.remove(c.id);
+            else
+                this.upsert(c);
+        }
+        this.sourceRef = null;
+        this.sourceLen = this.idToCase.size;
+    }
     upsert(c) {
         if (!c || !c.id)
             return;
@@ -84,6 +138,7 @@ export class CaseSearchIndex {
             if (!b) {
                 b = new Set();
                 this.tokenToIds.set(tok, b);
+                this.addTokenPrefix(tok);
             }
             b.add(c.id);
         }
@@ -103,8 +158,10 @@ export class CaseSearchIndex {
                 const b = this.tokenToIds.get(t);
                 if (b) {
                     b.delete(id);
-                    if (!b.size)
+                    if (!b.size) {
                         this.tokenToIds.delete(t);
+                        this.removeTokenPrefix(t);
+                    }
                 }
             }
             this.idToTokens.delete(id);
@@ -150,11 +207,17 @@ export class CaseSearchIndex {
             if (eb)
                 for (const id of eb)
                     hits.add(id);
-            if (term.length >= 2)
-                for (const [tok, ids] of this.tokenToIds)
-                    if (tok.startsWith(term) && tok !== term)
-                        for (const id of ids)
-                            hits.add(id);
+            if (term.length >= 2) {
+                const toks = this.prefixToTokens.get(term.length >= 3 ? term.slice(0, 3) : term.slice(0, 2));
+                if (toks)
+                    for (const tok of toks)
+                        if (tok !== term && tok.startsWith(term)) {
+                            const ids = this.tokenToIds.get(tok);
+                            if (ids)
+                                for (const id of ids)
+                                    hits.add(id);
+                        }
+            }
             if (!hits.size)
                 for (const [id, hay] of this.idToHaystack)
                     if (hay.includes(term))
